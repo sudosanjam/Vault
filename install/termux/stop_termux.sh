@@ -15,12 +15,15 @@ STOPPED=false
 if command -v pkill >/dev/null 2>&1; then
     if pkill -f "uvicorn app.main:app" >/dev/null 2>&1; then
         STOPPED=true
+        sleep 1
+        pkill -9 -f "uvicorn app.main:app" >/dev/null 2>&1 || true
     fi
 fi
 
 if [ "$STOPPED" = false ] && command -v fuser >/dev/null 2>&1; then
     if fuser -k "$PORT/tcp" >/dev/null 2>&1; then
         STOPPED=true
+        sleep 1
     fi
 fi
 

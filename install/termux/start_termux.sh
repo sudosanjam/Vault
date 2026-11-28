@@ -92,10 +92,13 @@ export VAULT_DIRECTORY
 export HOST="$HOST_IP"
 export PORT="$PORT"
 
-# Check if port is already active
-PORT_ACTIVE=""
-if command -v ss >/dev/null 2>&1; then
-    PORT_ACTIVE=$(ss -lnt "sport = :$PORT" | grep -v "State" || true)
+# Check if Vault (or another process) is already listening on $PORT
+# (Do not rely on `ss`, which is often missing or blocked by SELinux on Android)
+HEALTH_RESP=""
+if command -v curl >/dev/null 2>&1; then
+    HEALTH_RESP=$(curl -s -m 2 "http://127.0.0.1:$PORT/health" 2>/dev/null || true)
+elif [ -x "$VENV_PYTHON" ]; then
+    HEALTH_RESP=$("$VENV_PYTHON" -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:$PORT/health', timeout=2).read().decode())" 2>/dev/null || true)
 fi
 
 open_android_browser() {
@@ -127,15 +130,32 @@ open_android_browser() {
     ) &
 }
 
-if [ -n "$PORT_ACTIVE" ]; then
-    if curl -s -m 2 "http://127.0.0.1:$PORT/health" | grep -q '"app":"Vault"'; then
-        echo -e "${CYAN}========================================================${NC}"
-        echo -e "${CYAN}[INFO] Vault is already running on http://127.0.0.1:$PORT!${NC}"
-        echo -e "${CYAN}========================================================${NC}"
-        open_android_browser
-        echo -e "Opening Android browser..."
-        echo -e "To stop Vault, run: ${YELLOW}./stop_termux.sh${NC}"
-        exit 0
+if echo "$HEALTH_RESP" | grep -q '"app":"Vault"'; then
+    echo -e "${CYAN}========================================================${NC}"
+    echo -e "${CYAN}[INFO] Vault is already running on http://127.0.0.1:$PORT!${NC}"
+    echo -e "${CYAN}========================================================${NC}"
+    open_android_browser
+    echo -e "Opening Android browser..."
+    echo -e "To stop Vault, run: ${YELLOW}./install/termux/stop_termux.sh${NC}"
+    exit 0
+fi
+
+# Check if another process is holding the port
+PORT_BUSY=false
+if [ -x "$VENV_PYTHON" ]; then
+    if "$VENV_PYTHON" -c "import socket, sys; s=socket.socket(); s.settimeout(0.5); sys.exit(0 if s.connect_ex(('127.0.0.1', int('$PORT'))) == 0 else 1)" 2>/dev/null; then
+        PORT_BUSY=true
+    fi
+fi
+
+if [ "$PORT_BUSY" = true ]; then
+    echo -e "${YELLOW}[WARN] Port $PORT is already in use. Attempting to stop previous Vault instance...${NC}"
+    "$SCRIPT_DIR/stop_termux.sh" "$PORT" >/dev/null 2>&1 || true
+    sleep 1
+    if "$VENV_PYTHON" -c "import socket, sys; s=socket.socket(); s.settimeout(0.5); sys.exit(0 if s.connect_ex(('127.0.0.1', int('$PORT'))) == 0 else 1)" 2>/dev/null; then
+        echo -e "${YELLOW}[ERROR] Port $PORT is still occupied by another process.${NC}"
+        echo -e "Run ${CYAN}./install/termux/start_termux.sh --port 8001${NC} to use a different port."
+        exit 1
     fi
 fi
 
