@@ -50,6 +50,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Ensure Termux has Android shared/internal storage access when available
+if command -v termux-setup-storage >/dev/null 2>&1 && [ ! -d "$HOME/storage/shared" ]; then
+    echo -e "${YELLOW}[INFO] Granting Termux access to Android internal storage (tap Allow if prompted)...${NC}"
+    termux-setup-storage || true
+    sleep 1
+fi
+
 # Resolve active vault directory
 # Check if persistent session file specifies custom vault first
 if [ -z "$VAULT_DIRECTORY" ] && [ -f "$REPO_ROOT/vault_session.json" ]; then
@@ -70,7 +77,17 @@ if [ -z "$VAULT_DIRECTORY" ]; then
     fi
 fi
 
-mkdir -p "$VAULT_DIRECTORY"
+if [ ! -d "$VAULT_DIRECTORY" ]; then
+    if ! mkdir -p "$VAULT_DIRECTORY" 2>/dev/null; then
+        echo -e "${YELLOW}[WARN] Cannot access or create vault directory: $VAULT_DIRECTORY (Permission denied)${NC}"
+        echo -e "${YELLOW}[TIP]  To use Android internal storage (/storage/emulated/0):${NC}"
+        echo -e "       1. Run ${CYAN}termux-setup-storage${NC} and tap Allow"
+        echo -e "       2. In Android Settings -> Apps -> Termux -> Permissions -> Files -> Allow all files"
+        echo -e "${YELLOW}[INFO] Falling back to local Termux vault: $REPO_ROOT/VaultData${NC}"
+        VAULT_DIRECTORY="$REPO_ROOT/VaultData"
+        mkdir -p "$VAULT_DIRECTORY"
+    fi
+fi
 export VAULT_DIRECTORY
 export HOST="$HOST_IP"
 export PORT="$PORT"

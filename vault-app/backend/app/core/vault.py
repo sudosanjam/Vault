@@ -64,15 +64,20 @@ class VaultManager:
 
     def ensure_structure(self) -> None:
         """Create standard Vault directory hierarchy if it does not exist."""
-        self.root_path.mkdir(parents=True, exist_ok=True)
-        self.nodes_dir.mkdir(parents=True, exist_ok=True)
-        (self.attachments_dir / "images").mkdir(parents=True, exist_ok=True)
-        (self.attachments_dir / "documents").mkdir(parents=True, exist_ok=True)
-        (self.attachments_dir / "other").mkdir(parents=True, exist_ok=True)
-        self.metadata_dir.mkdir(parents=True, exist_ok=True)
-        self.exports_dir.mkdir(parents=True, exist_ok=True)
-        self.backups_dir.mkdir(parents=True, exist_ok=True)
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        if not self.root_path.exists():
+            self.root_path.mkdir(parents=True, exist_ok=True)
+        for sub in (
+            self.nodes_dir,
+            self.attachments_dir / "images",
+            self.attachments_dir / "documents",
+            self.attachments_dir / "other",
+            self.metadata_dir,
+            self.exports_dir,
+            self.backups_dir,
+            self.cache_dir,
+        ):
+            if not sub.exists():
+                sub.mkdir(parents=True, exist_ok=True)
 
         # Cross-link notes and attachments folder for seamless access
         try:

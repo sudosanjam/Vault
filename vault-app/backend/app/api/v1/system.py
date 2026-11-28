@@ -69,12 +69,20 @@ def update_config(
 def switch_vault(payload: ReconfigureVaultPayload):
     """Switch active vault directory without restarting server and persist selection."""
     new_path = Path(payload.vault_path).resolve()
-    if not new_path.exists():
-        new_path.mkdir(parents=True, exist_ok=True)
-    
-    persist_active_vault_path(new_path)
-    new_container = ServiceContainer.reconfigure_vault_path(new_path)
-    new_container.indexer.rebuild_full_index()
+    try:
+        if not new_path.exists():
+            new_path.mkdir(parents=True, exist_ok=True)
+        persist_active_vault_path(new_path)
+        new_container = ServiceContainer.reconfigure_vault_path(new_path)
+        new_container.indexer.rebuild_full_index()
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Permission denied accessing '{new_path}'. On Android/Termux, run "
+                "'termux-setup-storage' and enable 'Allow management of all files' in Android Settings -> Apps -> Termux -> Permissions."
+            ),
+        ) from exc
     return {
         "status": "success",
         "vault_path": str(new_path),
@@ -95,15 +103,34 @@ def browse_folders(
     if not curr_dir.exists() or not curr_dir.is_dir():
         curr_dir = services.vault.root_path.parent
 
-    # Detect available disk drives on Windows
+    # Detect available disk drives on Windows or quick locations on Linux/Android
     drives = []
+    quick_paths = []
     if os.name == "nt":
         for letter in string.ascii_uppercase:
             drive_root = f"{letter}:\\"
             if os.path.exists(drive_root):
                 drives.append(drive_root)
+    else:
+        candidates = [
+            ("Internal Storage", Path("/storage/emulated/0")),
+            ("Shared Storage", Path.home() / "storage" / "shared"),
+            ("Documents", Path("/storage/emulated/0/Documents")),
+            ("Termux Home", Path.home()),
+        ]
+        seen_q = set()
+        for label, cand in candidates:
+            try:
+                if cand.exists() and cand.is_dir():
+                    resolved = str(cand.resolve())
+                    if resolved not in seen_q:
+                        seen_q.add(resolved)
+                        quick_paths.append({"label": label, "path": resolved})
+            except OSError:
+                pass
 
     folders = []
+    permission_error = None
     try:
         for entry in os.scandir(curr_dir):
             if entry.is_dir(follow_symlinks=False):
@@ -122,7 +149,12 @@ def browse_folders(
                     "path": str(Path(entry.path).resolve()),
                     "is_vault": is_vault,
                 })
-    except (PermissionError, OSError):
+    except PermissionError:
+        permission_error = (
+            "Permission denied reading this folder. On Android/Termux, run "
+            "'termux-setup-storage' in Termux and tap Allow to access internal storage."
+        )
+    except OSError:
         pass
 
     folders.sort(key=lambda x: (not x["is_vault"], x["name"].lower()))
@@ -141,6 +173,8 @@ def browse_folders(
         "active_vault_path": str(services.vault.root_path),
         "folders": folders,
         "drives": drives,
+        "quick_paths": quick_paths,
+        "permission_error": permission_error,
     }
 
 

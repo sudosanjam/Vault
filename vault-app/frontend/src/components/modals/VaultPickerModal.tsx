@@ -29,6 +29,8 @@ interface BrowseData {
   active_vault_path: string;
   folders: { name: string; path: string; is_vault: boolean }[];
   drives: string[];
+  quick_paths?: { label: string; path: string }[];
+  permission_error?: string | null;
 }
 
 export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onClose }) => {
@@ -224,11 +226,12 @@ export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onCl
         {/* TAB 1: BROWSE FOLDERS */}
         {activeTab === 'browse' && (
           <div className="space-y-3">
-            {/* Windows Drives row if available */}
-            {browseData?.drives && browseData.drives.length > 1 && (
-              <div className="flex items-center gap-1 text-xs">
-                <span className="text-[10px] text-vault-400 uppercase font-semibold mr-1">Drives:</span>
-                {browseData.drives.map(drive => (
+            {/* Windows Drives or Android/Linux Quick Locations */}
+            {((browseData?.drives && browseData.drives.length > 1) ||
+              (browseData?.quick_paths && browseData.quick_paths.length > 0)) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-[10px] text-vault-400 uppercase font-semibold mr-1">Locations:</span>
+                {browseData?.drives?.map(drive => (
                   <button
                     key={drive}
                     onClick={() => loadDirectory(drive)}
@@ -238,6 +241,23 @@ export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onCl
                     <span>{drive}</span>
                   </button>
                 ))}
+                {browseData?.quick_paths?.map(qp => (
+                  <button
+                    key={qp.path}
+                    onClick={() => loadDirectory(qp.path)}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-vault-100 dark:bg-vault-800 hover:bg-vault-200 dark:hover:bg-vault-700 border border-vault-200 dark:border-vault-700 text-[11px] text-vault-700 dark:text-vault-200"
+                    title={qp.path}
+                  >
+                    <HardDrive size={11} className="text-sky-400" />
+                    <span>{qp.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {browseData?.permission_error && (
+              <div className="p-2.5 text-xs rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                {browseData.permission_error}
               </div>
             )}
 
@@ -255,9 +275,14 @@ export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onCl
               <span className="font-mono text-vault-500 text-[11px] shrink-0">Path:</span>
               <div className="flex items-center flex-wrap gap-1 font-mono text-[11px]">
                 {pathParts.map((part, idx) => {
-                  const partialPath = pathParts.slice(0, idx + 1).join('\\');
-                  const isWindowsRoot = idx === 0 && part.endsWith(':');
-                  const fullPartial = isWindowsRoot ? `${part}\\` : partialPath;
+                  const isPosix = browseData?.current_path?.startsWith('/');
+                  const fullPartial = isPosix
+                    ? '/' + pathParts.slice(0, idx + 1).join('/')
+                    : (() => {
+                        const partialPath = pathParts.slice(0, idx + 1).join('\\');
+                        const isWindowsRoot = idx === 0 && part.endsWith(':');
+                        return isWindowsRoot ? `${part}\\` : partialPath;
+                      })();
                   return (
                     <React.Fragment key={idx}>
                       <button

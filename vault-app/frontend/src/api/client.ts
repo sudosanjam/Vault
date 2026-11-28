@@ -291,6 +291,8 @@ export const api = {
       active_vault_path: string;
       folders: { name: string; path: string; is_vault: boolean }[];
       drives: string[];
+      quick_paths?: { label: string; path: string }[];
+      permission_error?: string | null;
     }>(`${API_BASE}/system/browse-folders${q}`);
   },
   createVault: (parent_path: string, name: string) =>

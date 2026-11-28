@@ -29,6 +29,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const {
     settingsModalOpen,
     setSettingsModalOpen,
+    setVaultPickerModalOpen,
+    setSyncModalOpen,
     vaultInfo,
     refreshVault,
   } = useVault();
@@ -438,18 +440,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 <div>1. Install Python in Termux: <code className="bg-vault-800/60 px-1 rounded text-teal-400 font-mono">pkg install python</code></div>
                 <div>2. Find your desktop IP: run <code className="bg-vault-800/60 px-1 rounded text-teal-400 font-mono">ipconfig</code> (Windows) in cmd</div>
                 <div>3. Enable LAN access here and restart Vault</div>
-                <div>4. In Termux, run: <code className="bg-vault-800/60 px-1 rounded text-teal-400 font-mono">./sync.sh &lt;desktop-ip&gt;</code></div>
+                <div>4. In Termux, run: <code className="bg-vault-800/60 px-1 rounded text-teal-400 font-mono">./install/termux/sync.sh &lt;desktop-ip&gt;</code></div>
                 <div className="pt-1 text-vault-600">Both devices must be on the same Wi-Fi network. All data stays local — zero cloud.</div>
               </div>
             </details>
+
+            {/* Open Peer Sync Modal */}
+            <div className="pt-2 border-t border-vault-200 dark:border-vault-800/80 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-vault-400">
+                Pull or push notes directly with another device on Wi-Fi.
+              </span>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Wifi size={13} />}
+                onClick={() => {
+                  handleClose();
+                  setSyncModalOpen(true);
+                }}
+              >
+                Open Wi-Fi Sync
+              </Button>
+            </div>
           </div>
         </div>
 
-        {/* 4. Active Vault Path Switcher */}
+        {/* 4. Vault Selection & Active Vault Path Switcher */}
         <div className="space-y-3 pt-4 border-t border-vault-200 dark:border-vault-800">
-          <label className="text-xs font-semibold text-vault-400 uppercase tracking-wider flex items-center gap-1.5">
-            <FolderOpen className="w-3.5 h-3.5 text-emerald-400" /> Active Vault Directory
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-vault-400 uppercase tracking-wider flex items-center gap-1.5">
+              <FolderOpen className="w-3.5 h-3.5 text-emerald-400" /> Vault Selection & Directory
+            </label>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<FolderOpen size={13} />}
+              onClick={() => {
+                handleClose();
+                setVaultPickerModalOpen(true);
+              }}
+            >
+              Browse / Switch Vault
+            </Button>
+          </div>
           <form onSubmit={handleSwitchVault} className="space-y-2">
             <div className="flex gap-2">
               <input
@@ -464,7 +497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               </Button>
             </div>
             <p className="text-[11px] text-vault-400">
-              Point Vault to any folder containing markdown notes. Attachments and images are automatically linked for direct exploration.
+              Point Vault to any folder containing markdown notes (including Android internal storage). Attachments and images are automatically linked for direct exploration.
             </p>
           </form>
         </div>

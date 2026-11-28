@@ -2,23 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
-  CheckCircle2,
-  ChevronDown,
   Download,
   Eye,
   FileText,
-  Folder,
   HelpCircle,
   Network,
   Plus,
-  RefreshCw,
   Search,
   Settings,
   SidebarClose,
   SidebarOpen,
   SlidersHorizontal,
   Table,
-  Wifi,
 } from 'lucide-react';
 import { useVault } from '../../state/VaultContext';
 import { api } from '../../api/client';
@@ -29,9 +24,6 @@ export const Header: React.FC = () => {
     activeNote,
     activeView,
     setActiveView,
-    saveStatus,
-    saveError,
-    vaultInfo,
     refreshVault,
     isLeftPaneOpen,
     isRightPaneOpen,
@@ -44,8 +36,6 @@ export const Header: React.FC = () => {
     setSettingsModalOpen,
     setDiagnosticsModalOpen,
     setCreateNoteModalOpen,
-    setVaultPickerModalOpen,
-    setSyncModalOpen,
   } = useVault();
 
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
@@ -80,14 +70,10 @@ export const Header: React.FC = () => {
     };
   }, []);
 
-  const vaultFolderName = vaultInfo?.vault_path
-    ? vaultInfo.vault_path.split(/[\\/]/).filter(Boolean).pop() || 'Vault'
-    : 'Vault';
-
   return (
     <>
     <header className="h-14 bg-white/80 dark:bg-vault-900/80 backdrop-blur-xl border-b border-vault-200 dark:border-vault-800 flex items-center justify-between px-2.5 sm:px-4 gap-1.5 sm:gap-2 select-none shrink-0 z-30 transition-colors">
-      {/* Left: Sidebar Toggle + Brand + Vault Pill + Search */}
+      {/* Left: Sidebar Toggle + Brand + Search */}
       <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         <button
           onClick={toggleLeftPane}
@@ -97,44 +83,29 @@ export const Header: React.FC = () => {
           {isLeftPaneOpen ? <SidebarClose size={17} /> : <SidebarOpen size={17} />}
         </button>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              setIsRefreshing(true);
-              refreshVault().finally(() => {
-                setTimeout(() => setIsRefreshing(false), 500);
-              });
-            }}
-            className="flex items-center gap-1.5 sm:gap-2 cursor-pointer group focus:outline-none shrink-0"
-            title="Vault - Click to refresh vault"
-          >
-            <div className="w-7 h-7 rounded-lg overflow-hidden flex items-center justify-center shadow-xs transition-transform group-hover:scale-105 active:scale-95">
-              <img
-                src="/logo.png"
-                alt="Vault"
-                style={{ imageRendering: 'pixelated' }}
-                className={`w-6 h-6 object-contain transition-transform duration-500 ${isRefreshing ? 'animate-spin' : ''}`}
-              />
-            </div>
-            <span className="hidden sm:inline font-extrabold text-sm tracking-tight text-vault-900 dark:text-vault-50">
-              Vault
-            </span>
-          </button>
-
-          {/* Clean Apple-style Vault Folder Button */}
-          <button
-            onClick={() => setVaultPickerModalOpen(true)}
-            className="group flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-vault-100/80 hover:bg-vault-200 dark:bg-vault-800/80 dark:hover:bg-vault-700/80 border border-vault-200 dark:border-vault-700/60 text-vault-700 dark:text-vault-300 transition-all text-xs min-w-0"
-            title={`Active Vault:\n${vaultInfo?.vault_path || 'Loading...'}\n\nClick to switch or create vaults.`}
-          >
-            <Folder className="w-3 h-3 text-amber-500 shrink-0" />
-            <span className="font-medium text-[11px] max-w-[80px] sm:max-w-[120px] truncate text-vault-800 dark:text-vault-200">
-              {vaultFolderName}
-            </span>
-            <ChevronDown className="w-3 h-3 text-vault-400 group-hover:text-vault-200 shrink-0" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setIsRefreshing(true);
+            refreshVault().finally(() => {
+              setTimeout(() => setIsRefreshing(false), 500);
+            });
+          }}
+          className="flex items-center gap-1.5 sm:gap-2 cursor-pointer group focus:outline-none shrink-0"
+          title="Vault - Click to refresh vault"
+        >
+          <div className="w-7 h-7 rounded-lg overflow-hidden flex items-center justify-center shadow-xs transition-transform group-hover:scale-105 active:scale-95">
+            <img
+              src="/logo.png"
+              alt="Vault"
+              style={{ imageRendering: 'pixelated' }}
+              className={`w-6 h-6 object-contain transition-transform duration-500 ${isRefreshing ? 'animate-spin' : ''}`}
+            />
+          </div>
+          <span className="hidden sm:inline font-extrabold text-sm tracking-tight text-vault-900 dark:text-vault-50">
+            Vault
+          </span>
+        </button>
 
         {/* Search Button (Compact on mobile, pill on sm+) */}
         <button
@@ -200,8 +171,8 @@ export const Header: React.FC = () => {
         </button>
       </div>
 
-      {/* Right: GitHub Update Pill + Theme Swatch Pill + Save Status + Actions */}
-      <div className="flex items-center gap-2">
+      {/* Right: GitHub Update Pill + Actions */}
+      <div className="flex items-center gap-1.5 sm:gap-2">
         {/* GitHub Update Notification Pill */}
         {updateAvailable && (
           <button
@@ -210,33 +181,9 @@ export const Header: React.FC = () => {
             title={`New GitHub version ready (${latestCommit}). Click to view or update.`}
           >
             <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
-            <span>Update Available</span>
+            <span className="hidden sm:inline">Update Available</span>
           </button>
         )}
-
-        {/* Save Status Badge */}
-        <div className="hidden md:flex items-center">
-          {saveStatus === 'saved' && (
-            <span className="text-[11px] text-emerald-400/90 flex items-center gap-1">
-              <CheckCircle2 size={12} />
-              <span>Saved</span>
-            </span>
-          )}
-          {saveStatus === 'saving' && (
-            <span className="text-[11px] text-[var(--accent-primary)] flex items-center gap-1 animate-pulse">
-              <RefreshCw size={11} className="animate-spin" />
-              <span>Saving...</span>
-            </span>
-          )}
-          {saveStatus === 'unsaved' && (
-            <span className="text-[11px] text-amber-400">Unsaved</span>
-          )}
-          {saveStatus === 'error' && (
-            <span className="text-[11px] text-red-400" title={saveError || 'Save failed'}>
-              Error
-            </span>
-          )}
-        </div>
 
         {/* Reader Mode Quick Button */}
         {activeNote && (
@@ -250,17 +197,6 @@ export const Header: React.FC = () => {
             <span className="hidden lg:inline">Reader</span>
           </button>
         )}
-
-        {/* Mobile & LAN Sync Button */}
-        <button
-          type="button"
-          onClick={() => setSyncModalOpen(true)}
-          title="Sync notes with Android / PC over local Wi-Fi"
-          className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full text-xs font-medium border border-vault-200 dark:border-vault-700/80 bg-vault-50/80 dark:bg-vault-800/60 hover:bg-vault-100 dark:hover:bg-vault-700/70 text-vault-700 dark:text-vault-200 hover:border-teal-500/50 hover:text-teal-400 dark:hover:text-teal-300 transition-all shadow-2xs"
-        >
-          <Wifi size={14} className="text-teal-400" />
-          <span className="hidden sm:inline">Sync</span>
-        </button>
 
         {/* Primary New Note Action */}
         <Button

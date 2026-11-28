@@ -70,9 +70,16 @@ else
     exec "$SCRIPT_DIR/install_termux.sh"
 fi
 
-# 4. Check Frontend build
+# 4. Check Frontend build (always rebuild if frontend files changed in git pull)
 echo -e "\n${YELLOW}>>> [3/3] Checking frontend production bundle...${NC}"
-if [ ! -f "$DIST_INDEX" ]; then
+FRONTEND_CHANGED=false
+if [ "$CURRENT_COMMIT" != "unknown" ] && [ "$CURRENT_COMMIT" != "$NEW_COMMIT" ]; then
+    if git diff --name-only "$CURRENT_COMMIT" "$NEW_COMMIT" | grep -q "^vault-app/frontend/"; then
+        FRONTEND_CHANGED=true
+    fi
+fi
+
+if [ ! -f "$DIST_INDEX" ] || [ "$FRONTEND_CHANGED" = true ]; then
     echo -e "${CYAN}[INFO] Building production frontend assets...${NC}"
     (
         cd "$FRONTEND_DIR"

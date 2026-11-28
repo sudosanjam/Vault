@@ -287,6 +287,8 @@ def push(base_url: str, local_dir: Path, verbose: bool = True) -> bool:
                 print(f"{YELLOW}[WARN]{RESET} Failed to push image: {img_file.name}")
 
     total = pushed_notes + pushed_imgs
+    if total > 0:
+        post_form(base_url, "/api/v1/sync/reindex", {})
     if total == 0:
         print(f"{GREEN}[PUSH OK]{RESET} Desktop is up to date ({skipped} unchanged).")
     else:

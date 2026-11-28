@@ -103,6 +103,13 @@ else
     log_ok "Python core runtime verified (pyexpat OK)."
 fi
 
+# ── 2b. Ensure Android Shared / Internal Storage Access ───────────────────────
+if command -v termux-setup-storage >/dev/null 2>&1 && [ ! -d "$HOME/storage/shared" ]; then
+    log_info "Requesting Android internal storage access (tap Allow if prompted)..."
+    termux-setup-storage || true
+    sleep 1
+fi
+
 PYTHON_VER=$(python3 --version 2>&1)
 NODE_VER=$(node -v 2>&1 || echo "not found")
 log_ok "System packages ready: $PYTHON_VER, Node.js $NODE_VER"

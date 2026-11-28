@@ -291,6 +291,7 @@ def get_note_raw(
 async def push_note(
     note_id: str = Form(...),
     content: str = Form(...),
+    reindex: bool = Form(True),
     services: ServiceContainer = Depends(get_services),
 ) -> Dict[str, Any]:
     """Receive a note pushed from a peer and save it to the local vault."""
@@ -307,14 +308,25 @@ async def push_note(
 
     md_file.write_text(content, encoding="utf-8")
     new_hash = _md5_file(md_file)
+    changed = old_hash != new_hash
+
+    if reindex and (not existed or changed):
+        services.indexer.rebuild_full_index()
 
     action = "updated" if existed else "created"
     return {
         "status": "ok",
         "action": action,
         "note_id": safe_id,
-        "changed": old_hash != new_hash,
+        "changed": changed,
     }
+
+
+@router.post("/reindex")
+def sync_reindex(services: ServiceContainer = Depends(get_services)) -> Dict[str, Any]:
+    """Rebuild local SQLite index after batch peer sync operations."""
+    result = services.indexer.rebuild_full_index()
+    return {"status": "ok", **result}
 
 
 @router.post("/push/image")
@@ -533,7 +545,7 @@ async def sync_with_peer(
                     content = md_file.read_text(encoding="utf-8")
                     resp = await client.post(
                         f"{target_url}/api/v1/sync/push/note",
-                        data={"note_id": note_id, "content": content},
+                        data={"note_id": note_id, "content": content, "reindex": "false"},
                     )
                     if resp.status_code == 200:
                         notes_pushed += 1
@@ -551,9 +563,26 @@ async def sync_with_peer(
                         if resp.status_code == 200:
                             images_pushed += 1
 
-    # 3. Rebuild local SQLite index if any notes or images changed
+            # Trigger remote SQLite reindex once after batch push
+            if notes_pushed > 0 or images_pushed > 0:
+                try:
+                    await client.post(f"{target_url}/api/v1/sync/reindex")
+                except Exception:
+                    pass
+
+    # 3. Rebuild local SQLite index if any notes/images changed or disk/DB count drifted
     total_changes = notes_pulled + images_pulled + notes_pushed + images_pushed
-    if notes_pulled > 0 or images_pulled > 0:
+    needs_local_reindex = notes_pulled > 0 or images_pulled > 0
+    if not needs_local_reindex:
+        try:
+            disk_count = sum(1 for _ in local_notes_dir.glob("*.md"))
+            with services.db.get_connection() as conn:
+                db_count = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            if disk_count != db_count:
+                needs_local_reindex = True
+        except Exception:
+            pass
+    if needs_local_reindex:
         services.indexer.rebuild_full_index()
 
     # 4. Update session state

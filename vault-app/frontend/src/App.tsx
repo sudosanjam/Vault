@@ -30,6 +30,7 @@ import {
   Activity,
   Sparkles,
   Minimize2,
+  RefreshCw,
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -40,6 +41,8 @@ const MainLayout: React.FC = () => {
     setActiveTab,
     notes,
     saveActiveNote,
+    saveStatus,
+    saveError,
     isSaving,
     lastSavedTime,
     vaultInfo,
@@ -143,7 +146,7 @@ const MainLayout: React.FC = () => {
   }
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-white dark:bg-vault-950 text-vault-900 dark:text-vault-100 overflow-hidden select-none">
+    <div className="flex flex-col h-[100dvh] w-screen bg-white dark:bg-vault-950 text-vault-900 dark:text-vault-100 overflow-hidden select-none">
       {/* Top Application Header */}
       <Header />
 
@@ -256,14 +259,27 @@ const MainLayout: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-          {isSaving ? (
-            <span className="text-indigo-500 animate-pulse flex items-center gap-1">
-              Saving...
+          {saveStatus === 'saving' || isSaving ? (
+            <span className="text-[var(--accent-primary)] animate-pulse flex items-center gap-1 font-medium">
+              <RefreshCw className="w-3 h-3 animate-spin" />
+              <span>Saving...</span>
             </span>
-          ) : lastSavedTime ? (
-            <span className="hidden sm:inline">Saved {lastSavedTime.toLocaleTimeString()}</span>
+          ) : saveStatus === 'unsaved' ? (
+            <span className="text-amber-400 flex items-center gap-1 font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span>Unsaved</span>
+            </span>
+          ) : saveStatus === 'error' ? (
+            <span className="text-red-400 flex items-center gap-1 font-medium" title={saveError || 'Save failed'}>
+              <span>Save Error</span>
+            </span>
           ) : (
-            <span className="hidden sm:inline">Saved locally</span>
+            <span className="text-emerald-500 flex items-center gap-1 font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Saved{lastSavedTime ? ` ${lastSavedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+              </span>
+            </span>
           )}
           <span className="hidden sm:inline text-vault-300 dark:text-vault-700">|</span>
           <button
