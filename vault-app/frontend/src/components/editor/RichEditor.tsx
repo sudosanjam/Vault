@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import HorizontalRule from '@tiptap/extension-horizontal-rule';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import Highlight from '@tiptap/extension-highlight';
 import { common, createLowlight } from 'lowlight';
@@ -19,6 +20,21 @@ import { EditorToolbar } from './EditorToolbar';
 import { Loader2 } from 'lucide-react';
 
 const lowlight = createLowlight(common);
+
+const CustomHorizontalRule = HorizontalRule.extend({
+  addAttributes() {
+    return {
+      class: {
+        default: null,
+        parseHTML: (element) => element.getAttribute('class'),
+        renderHTML: (attributes) => {
+          if (!attributes.class) return {};
+          return { class: attributes.class };
+        },
+      },
+    };
+  },
+});
 
 export const RichEditor: React.FC = () => {
   const {
@@ -89,7 +105,9 @@ export const RichEditor: React.FC = () => {
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
         codeBlock: false,
+        horizontalRule: false,
       }),
+      CustomHorizontalRule,
       CodeBlockLowlight.configure({
         lowlight,
         defaultLanguage: 'python',
@@ -113,7 +131,7 @@ export const RichEditor: React.FC = () => {
     editorProps: {
       attributes: {
         class:
-          'prose dark:prose-invert max-w-none focus:outline-none min-h-[550px] px-8 py-6 text-vault-800 dark:text-vault-200 text-sm leading-relaxed selection:bg-[var(--accent-muted)]',
+          'prose dark:prose-invert max-w-none focus:outline-none min-h-[420px] sm:min-h-[550px] px-2 sm:px-4 py-3 sm:py-5 text-vault-800 dark:text-vault-200 text-[15px] sm:text-sm leading-relaxed',
       },
       handleKeyDown: (view, event) => {
         // Intercept [[ trigger for internal linking
@@ -239,9 +257,9 @@ export const RichEditor: React.FC = () => {
         canvasBg === 'dots' ? 'note-bg-dots' :
         canvasBg === 'grid' ? 'note-bg-grid' : 'note-bg-plain'
       }`}>
-        <div className="max-w-4xl mx-auto py-8 px-6 sm:px-10">
+        <div className="max-w-4xl mx-auto py-4 sm:py-8 px-3.5 sm:px-10">
           {/* Note Metadata Header */}
-          <div className="flex items-center gap-2 mb-4">
+          <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 mb-3 sm:mb-4">
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent-primary)] uppercase tracking-wider">
               {activeNote.metadata.note_type}
             </span>
@@ -260,7 +278,7 @@ export const RichEditor: React.FC = () => {
             onBlur={handleTitleBlur}
             onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
             placeholder="Untitled Note"
-            className="w-full text-3xl sm:text-4xl font-extrabold tracking-tight text-vault-900 dark:text-vault-50 bg-transparent border-b border-transparent hover:border-vault-200 dark:hover:border-vault-800/80 focus:border-[var(--accent-primary)] focus:outline-none pb-2 mb-6 transition-all placeholder:text-vault-400/50"
+            className="w-full text-2xl sm:text-4xl font-extrabold tracking-tight text-vault-900 dark:text-vault-50 bg-transparent border-b border-transparent hover:border-vault-200 dark:hover:border-vault-800/80 focus:border-[var(--accent-primary)] focus:outline-none pb-2 mb-4 sm:mb-6 transition-all placeholder:text-vault-400/50"
           />
 
           {/* Tiptap Editor Content */}

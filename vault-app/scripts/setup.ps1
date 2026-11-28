@@ -308,6 +308,67 @@ function Find-Npm {
     return "npm"
 }
 
+function Find-Git {
+    $gitCmd = Get-Command "git.exe" -ErrorAction SilentlyContinue
+    if ($gitCmd -and $gitCmd.Source -and (Test-Path $gitCmd.Source)) {
+        try {
+            $ver = (& $gitCmd.Source --version 2>$null)
+            if ($ver) { return @{ Path = $gitCmd.Source; Version = "$ver".Trim() } }
+        } catch {}
+    }
+    foreach ($p in @("$env:ProgramFiles\Git\cmd\git.exe", "${env:ProgramFiles(x86)}\Git\cmd\git.exe", "$env:LOCALAPPDATA\Programs\Git\cmd\git.exe")) {
+        if (Test-Path $p) {
+            $gitDir = Split-Path -Parent $p
+            $env:Path = "$gitDir;$($env:Path)"
+            $ver = (& $p --version 2>$null)
+            return @{ Path = $p; Version = "$ver".Trim() }
+        }
+    }
+    return $null
+}
+
+function Install-Git {
+    Write-Warn "Git was not found on this system (required for updates and cloning)."
+    Write-Info "Note: A Windows UAC permission prompt may appear — please click 'Yes' to allow installation."
+
+    $installed = $false
+    $winget = Get-Command "winget.exe" -ErrorAction SilentlyContinue
+    if ($winget) {
+        Write-Info "Installing Git via Windows Package Manager (winget)..."
+        try {
+            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -eq 0) { $installed = $true }
+        } catch {
+            Write-Warn "winget failed for Git, trying official installer..."
+        }
+    }
+
+    if (-not $installed) {
+        $gitUrl = "https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-64-bit.exe"
+        $tempGit = Join-Path $env:TEMP "Git-Installer-64bit.exe"
+        Write-Info "Downloading official Git for Windows installer..."
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $gitUrl -OutFile $tempGit -UseBasicParsing
+            Write-Info "Executing silent Git installation (approve UAC if prompted)..."
+            $p = Start-Process -FilePath $tempGit -ArgumentList "/VERYSILENT /NORESTART /NOCANCEL /SP-" -Wait -PassThru
+            Remove-Item $tempGit -Force -ErrorAction SilentlyContinue
+            if ($p.ExitCode -eq 0) { $installed = $true }
+        } catch {
+            Write-Warn "Failed downloading Git installer: $_"
+        }
+    }
+
+    Refresh-EnvironmentPath | Out-Null
+    $git = Find-Git
+    if ($git) {
+        Write-Success "Git installed successfully: $($git.Version)"
+        return $git
+    }
+    Write-Warn "Git could not be auto-installed. You can install it later from https://git-scm.com/download/win (needed only for auto-updates)."
+    return $null
+}
+
 # ========================================================
 # Main Setup Workflow
 # ========================================================
@@ -316,6 +377,16 @@ Write-Host "========================================================" -Foregroun
 Write-Host "         VAULT - One-Click Environment Setup            " -ForegroundColor Cyan
 Write-Host "   Automated Requirement Verification & Installation    " -ForegroundColor Cyan
 Write-Host "========================================================" -ForegroundColor Cyan
+Write-Info "If this is a fresh PC, Windows may ask for UAC ('Yes') permission to install missing tools (Git, Python, Node.js) or allow LAN sync in Windows Firewall."
+
+# Step 0: Detect / Install Git
+Write-Step "Checking Git requirement (for updates & sync)..."
+$gitInfo = Find-Git
+if (-not $gitInfo) {
+    $gitInfo = Install-Git
+} else {
+    Write-Success "Git is ready: $($gitInfo.Path) ($($gitInfo.Version))"
+}
 
 # Step 1: Detect / Install Python
 Write-Step "Checking Python requirement (>= 3.10)..."
@@ -389,9 +460,10 @@ $CscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $CscPath)) {
     $CscPath = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
 }
+$IconsDir = Join-Path $ProjectRoot "vault-app\assets\icons"
 $VaultLauncherCs = Join-Path $ProjectRoot "vault-app\launchers\VaultLauncher.cs"
 $VaultExe = Join-Path $ProjectRoot "vault.exe"
-$VaultIco = Join-Path $ProjectRoot "vault.ico"
+$VaultIco = Join-Path $IconsDir "vault.ico"
 
 if ((Test-Path $CscPath) -and (Test-Path $VaultLauncherCs)) {
     $iconArg = if (Test-Path $VaultIco) { "/win32icon:`"$VaultIco`"" } else { "" }
@@ -403,7 +475,7 @@ if ((Test-Path $CscPath) -and (Test-Path $VaultLauncherCs)) {
 
 $SetupLauncherCs = Join-Path $ProjectRoot "vault-app\launchers\SetupLauncher.cs"
 $SetupExe = Join-Path $ProjectRoot "setup.exe"
-$SetupIco = Join-Path $ProjectRoot "setup.ico"
+$SetupIco = Join-Path $IconsDir "setup.ico"
 if ((Test-Path $CscPath) -and (Test-Path $SetupLauncherCs)) {
     $setupIconArg = if (Test-Path $SetupIco) { "/win32icon:`"$SetupIco`"" } else { "" }
     & $CscPath /nologo /target:exe $setupIconArg /out:"$SetupExe" "$SetupLauncherCs"
@@ -414,7 +486,7 @@ if ((Test-Path $CscPath) -and (Test-Path $SetupLauncherCs)) {
 
 $UpdateLauncherCs = Join-Path $ProjectRoot "vault-app\launchers\UpdateLauncher.cs"
 $UpdateExe = Join-Path $ProjectRoot "update.exe"
-$UpdateIco = Join-Path $ProjectRoot "update.ico"
+$UpdateIco = Join-Path $IconsDir "update.ico"
 if ((Test-Path $CscPath) -and (Test-Path $UpdateLauncherCs)) {
     $updateIconArg = if (Test-Path $UpdateIco) { "/win32icon:`"$UpdateIco`"" } else { "" }
     & $CscPath /nologo /target:exe $updateIconArg /out:"$UpdateExe" "$UpdateLauncherCs"
@@ -423,12 +495,26 @@ if ((Test-Path $CscPath) -and (Test-Path $UpdateLauncherCs)) {
     }
 }
 
+# Hide internal session state file on Windows
+$SessionJson = Join-Path $ProjectRoot "vault_session.json"
+if (Test-Path $SessionJson) {
+    try { attrib +h "$SessionJson" } catch {}
+}
+
+# Ensure Windows Firewall allows LAN sync on port 8000 (best-effort)
+try {
+    $fw = Get-NetFirewallRule -DisplayName "Vault PKM Server" -ErrorAction SilentlyContinue
+    if (-not $fw) {
+        New-NetFirewallRule -DisplayName "Vault PKM Server" -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow -ErrorAction SilentlyContinue | Out-Null
+    }
+} catch {}
+
 Write-Host "`n========================================================" -ForegroundColor Green
 Write-Host "       Vault One-Click Setup COMPLETED Successfully!   " -ForegroundColor Green
 Write-Host "========================================================" -ForegroundColor Green
 Write-Host "You can now launch Vault at any time using:            " -ForegroundColor White
 Write-Host "  - Executable Launcher: vault.exe (Classic Game Launcher)" -ForegroundColor Cyan
 Write-Host "  - Update Patcher:      update.exe (GitHub Auto-Patcher)" -ForegroundColor Cyan
-Write-Host "  - Windows Batch:      start.bat                      " -ForegroundColor Cyan
-Write-Host "  - Windows PowerShell: .\start.ps1                    " -ForegroundColor Cyan
+Write-Host "  - Windows Batch:      install\windows\start.bat      " -ForegroundColor Cyan
+Write-Host "  - Windows PowerShell: .\install\windows\start.ps1    " -ForegroundColor Cyan
 Write-Host "========================================================`n" -ForegroundColor Green

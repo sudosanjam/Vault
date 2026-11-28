@@ -31,13 +31,37 @@ namespace Vault
             string gitCheck = RunGitCommand(rootDir, "status --short");
             if (gitCheck == null)
             {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine(" [ERROR] Git is not installed or not in PATH.");
-                Console.WriteLine(" Please install Git for Windows to enable auto-patching.");
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine(" [!] Git is not installed or not in PATH.");
                 Console.ResetColor();
-                Console.WriteLine("\n Press any key to exit...");
-                Console.ReadKey();
-                return;
+                Console.Write(" Attempt automatic Git installation via winget? (Approve UAC if prompted) (Y/N): ");
+                string installAns = Console.ReadLine();
+                if (!string.IsNullOrEmpty(installAns) && installAns.Trim().ToUpper().StartsWith("Y"))
+                {
+                    try
+                    {
+                        using (Process wp = Process.Start(new ProcessStartInfo
+                        {
+                            FileName = "winget.exe",
+                            Arguments = "install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent",
+                            UseShellExecute = false
+                        }))
+                        {
+                            wp.WaitForExit();
+                        }
+                    }
+                    catch { }
+                    gitCheck = RunGitCommand(rootDir, "status --short");
+                }
+                if (gitCheck == null)
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine(" [ERROR] Git is still unavailable. Please run setup.exe or install Git from https://git-scm.com.");
+                    Console.ResetColor();
+                    Console.WriteLine("\n Press any key to exit...");
+                    Console.ReadKey();
+                    return;
+                }
             }
 
             // 2. Fetch origin main

@@ -8,7 +8,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR/vault-app"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="$REPO_ROOT/vault-app"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
 VENV_DIR="$BACKEND_DIR/venv"
@@ -29,7 +30,7 @@ echo -e "${CYAN}             VAULT - Termux Application Updater         ${NC}"
 echo -e "${CYAN}       Pull updates from GitHub & refresh environment   ${NC}"
 echo -e "${CYAN}========================================================${NC}"
 
-cd "$SCRIPT_DIR"
+cd "$REPO_ROOT"
 
 # 1. Fetch current commit
 CURRENT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")

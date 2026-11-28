@@ -33,11 +33,14 @@ export interface VaultContextType {
   lastSavedTime: Date | null;
   vaultInfo: VaultInfo | null;
 
-  // Panes
+  // Panes & Reader Mode
   isLeftPaneOpen: boolean;
   isRightPaneOpen: boolean;
   toggleLeftPane: () => void;
   toggleRightPane: () => void;
+  isReaderMode: boolean;
+  setIsReaderMode: (open: boolean) => void;
+  toggleReaderMode: () => void;
 
   // Inspector details
   backlinks: BacklinkItem[];
@@ -104,6 +107,7 @@ export interface VaultContextType {
   moveNote: (id: string, new_parent_id: string | null) => Promise<void>;
   refreshAllData: () => Promise<void>;
   refreshVault: () => Promise<void>;
+  prepareVaultSwitch: () => Promise<void>;
 }
 
 const VaultContext = createContext<VaultContextType | undefined>(undefined);
@@ -121,8 +125,13 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [lastSavedTime, setLastSavedTime] = useState<Date | null>(null);
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
 
-  const [isLeftPaneOpen, setIsLeftPaneOpen] = useState(true);
-  const [isRightPaneOpen, setIsRightPaneOpen] = useState(true);
+  const [isLeftPaneOpen, setIsLeftPaneOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [isRightPaneOpen, setIsRightPaneOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const [isReaderMode, setIsReaderMode] = useState(false);
 
   const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);
   const [outgoingLinks, setOutgoingLinks] = useState<OutgoingLinkItem[]>([]);
@@ -340,12 +349,28 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!openTabs.includes(id)) {
         setOpenTabs(prev => [...prev, id]);
       }
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setIsLeftPaneOpen(false);
+      }
       await loadNoteDetails(id);
     } else {
       setActiveNote(null);
       setBacklinks([]);
       setOutgoingLinks([]);
     }
+  };
+
+  const prepareVaultSwitch = async () => {
+    if (pendingContentRef.current !== null && activeNote && selectedNodeId) {
+      await saveCurrentNote();
+    }
+    pendingContentRef.current = null;
+    setSelectedNodeId(null);
+    setActiveNote(null);
+    setOpenTabs([]);
+    setBacklinks([]);
+    setOutgoingLinks([]);
+    setIsReaderMode(false);
   };
 
   const openTab = (id: string) => {
@@ -532,6 +557,9 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isRightPaneOpen,
         toggleLeftPane: () => setIsLeftPaneOpen(p => !p),
         toggleRightPane: () => setIsRightPaneOpen(p => !p),
+        isReaderMode,
+        setIsReaderMode,
+        toggleReaderMode: () => setIsReaderMode(p => !p),
         backlinks,
         outgoingLinks,
         systemHealth,
@@ -585,6 +613,7 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         moveNote,
         refreshAllData,
         refreshVault: refreshAllData,
+        prepareVaultSwitch,
       }}
     >
       {children}

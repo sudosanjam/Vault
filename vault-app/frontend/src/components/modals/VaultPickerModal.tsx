@@ -32,7 +32,7 @@ interface BrowseData {
 }
 
 export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onClose }) => {
-  const { vaultInfo, refreshVault } = useVault();
+  const { vaultInfo, refreshVault, prepareVaultSwitch } = useVault();
   const [browseData, setBrowseData] = useState<BrowseData | null>(null);
   const [loading, setLoading] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -100,6 +100,7 @@ export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onCl
     setSwitching(true);
     setStatusMsg(null);
     try {
+      await prepareVaultSwitch();
       await api.switchVault(folderPath);
       saveToHistory(folderPath);
       setStatusMsg({ type: 'success', text: `Switched vault to: ${folderPath}` });
@@ -120,6 +121,7 @@ export const VaultPickerModal: React.FC<VaultPickerModalProps> = ({ isOpen, onCl
     setSwitching(true);
     setStatusMsg(null);
     try {
+      await prepareVaultSwitch();
       const res = await api.createVault(browseData.current_path, newVaultName.trim());
       saveToHistory(res.vault_path);
       setStatusMsg({ type: 'success', text: `Vault "${newVaultName.trim()}" created and active!` });

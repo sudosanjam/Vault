@@ -3,11 +3,14 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
+import ipaddress
 import json
 from pathlib import Path
 import re
 import socket
-from typing import Any, Dict, List, Optional
+import subprocess
+from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 import httpx
@@ -21,16 +24,71 @@ router = APIRouter(prefix="/sync", tags=["Sync"])
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-def _get_lan_ip() -> str:
-    """Auto-detect the LAN IP address of this machine."""
+def _is_private_lan_ip(ip: str) -> bool:
+    """Return True if ip is a non-loopback, non-link-local private IPv4 address."""
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
+        addr = ipaddress.IPv4Address(ip)
+        return addr.is_private and not addr.is_loopback and not addr.is_link_local
     except Exception:
-        return "127.0.0.1"
+        return False
+
+
+def _ip_priority(ip: str) -> int:
+    """Prefer Wi-Fi / LAN ranges (192.168.x.x > 172.16-31.x.x > 10.x.x.x) over carrier/VPN IPs."""
+    if ip.startswith("192.168."):
+        return 0
+    if ip.startswith("172."):
+        return 1
+    if ip.startswith("10."):
+        return 2
+    return 3
+
+
+def _get_all_lan_ips() -> List[str]:
+    """Collect all local non-loopback IPv4 addresses across network interfaces (works offline & on Android/Termux)."""
+    found: Set[str] = set()
+
+    # 1. UDP socket probe (does not send packets)
+    for target in [("8.8.8.8", 80), ("192.168.1.1", 80), ("10.0.0.1", 80)]:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.2)
+            s.connect(target)
+            ip = s.getsockname()[0]
+            s.close()
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                found.add(ip)
+        except Exception:
+            pass
+
+    # 2. Hostname resolution
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                found.add(ip)
+    except Exception:
+        pass
+
+    # 3. Parse OS interface tools (handles Android Termux wlan0 vs cellular rmnet)
+    for cmd in [["ip", "-4", "addr", "show"], ["ifconfig"]]:
+        try:
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=1.5)
+            for match in re.findall(r"\binet\s+(\d+\.\d+\.\d+\.\d+)", out):
+                if not match.startswith("127.") and not match.startswith("169.254."):
+                    found.add(match)
+            if found:
+                break
+        except Exception:
+            pass
+
+    return sorted(found, key=_ip_priority)
+
+
+def _get_lan_ip() -> str:
+    """Auto-detect the primary LAN IPv4 address of this machine."""
+    ips = _get_all_lan_ips()
+    return ips[0] if ips else "127.0.0.1"
 
 
 def _md5_file(path: Path) -> str:
@@ -64,11 +122,28 @@ def _normalize_peer_url(url: str, default_port: int = 8000) -> str:
     return clean.rstrip("/")
 
 
+def _is_port_open(ip: str, port: int = 8000, timeout: float = 0.45) -> bool:
+    """Fast raw TCP port probe (avoids creating httpx clients for closed IPs)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        return s.connect_ex((ip, port)) == 0
+    except Exception:
+        return False
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
 def _probe_ip(ip: str, port: int = 8000) -> Optional[Dict[str, Any]]:
     """Quickly probe an IP for an active Vault server."""
+    if not _is_port_open(ip, port):
+        return None
     url = f"http://{ip}:{port}/health"
     try:
-        with httpx.Client(timeout=0.35) as client:
+        with httpx.Client(timeout=2.5, trust_env=False) as client:
             resp = client.get(url)
             if resp.status_code == 200:
                 data = resp.json()
@@ -152,28 +227,36 @@ def get_sync_manifest(services: ServiceContainer = Depends(get_services)) -> Dic
     notes_manifest: List[Dict[str, Any]] = []
     if notes_dir.exists():
         for md_file in sorted(notes_dir.glob("*.md")):
-            note_id = md_file.stem
-            notes_manifest.append({
-                "id": note_id,
-                "filename": md_file.name,
-                "file_hash": _md5_file(md_file),
-                "modified_at": _mtime_iso(md_file),
-                "size_bytes": md_file.stat().st_size if md_file.exists() else 0,
-            })
+            try:
+                if not md_file.is_file():
+                    continue
+                note_id = md_file.stem
+                notes_manifest.append({
+                    "id": note_id,
+                    "filename": md_file.name,
+                    "file_hash": _md5_file(md_file),
+                    "modified_at": _mtime_iso(md_file),
+                    "size_bytes": md_file.stat().st_size,
+                })
+            except OSError:
+                continue
 
     # Attachments
     attachments_manifest: List[Dict[str, Any]] = []
     if images_dir.exists():
         for img_file in sorted(images_dir.iterdir()):
-            if img_file.is_file() and not img_file.name.startswith("."):
-                rel_path = f"attachments/images/{img_file.name}"
-                attachments_manifest.append({
-                    "name": img_file.name,
-                    "relative_path": rel_path,
-                    "file_hash": _md5_file(img_file),
-                    "modified_at": _mtime_iso(img_file),
-                    "size_bytes": img_file.stat().st_size,
-                })
+            try:
+                if img_file.is_file() and not img_file.name.startswith("."):
+                    rel_path = f"attachments/images/{img_file.name}"
+                    attachments_manifest.append({
+                        "name": img_file.name,
+                        "relative_path": rel_path,
+                        "file_hash": _md5_file(img_file),
+                        "modified_at": _mtime_iso(img_file),
+                        "size_bytes": img_file.stat().st_size,
+                    })
+            except OSError:
+                continue
 
     return {
         "vault_name": services.vault.root_path.name,
@@ -278,31 +361,59 @@ def get_peers(scan: bool = True) -> Dict[str, Any]:
     Return local device IP, remembered peer URL, and perform a fast LAN subnet scan
     to detect any active Vault servers running on the same Wi-Fi.
     """
-    my_ip = _get_lan_ip()
+    all_ips = _get_all_lan_ips()
+    my_ip = all_ips[0] if all_ips else "127.0.0.1"
+    self_ips = set(all_ips)
     session = load_session_state()
     remembered_peer = session.get("last_peer_url")
     last_sync_time = session.get("last_sync_time")
 
     discovered: List[Dict[str, Any]] = []
+    seen_urls: Set[str] = set()
 
-    # If scan is requested and we have a valid LAN IPv4 (e.g. 192.168.x.x or 10.x.x.x)
-    if scan and my_ip != "127.0.0.1" and "." in my_ip:
-        parts = my_ip.split(".")
-        subnet = f"{parts[0]}.{parts[1]}.{parts[2]}."
-        my_last_octet = int(parts[3])
+    if scan:
+        probe_targets: List[tuple] = []  # (ip, port)
 
-        # Probe subnet IPs concurrently
-        ips_to_probe = [f"{subnet}{i}" for i in range(1, 255) if i != my_last_octet]
+        # Always probe remembered peer first (in case it's on a custom port or different subnet)
+        if remembered_peer:
+            try:
+                parsed = urlparse(remembered_peer)
+                if parsed.hostname and parsed.hostname not in self_ips:
+                    probe_targets.append((parsed.hostname, parsed.port or 8000))
+            except Exception:
+                pass
 
-        with ThreadPoolExecutor(max_workers=60) as executor:
-            future_to_ip = {executor.submit(_probe_ip, ip, 8000): ip for ip in ips_to_probe}
-            for future in as_completed(future_to_ip):
-                res = future.result()
-                if res:
-                    discovered.append(res)
+        # Collect up to 3 distinct private LAN /24 subnets (e.g. wlan0 192.168.1.x)
+        subnets_seen: Set[str] = set()
+        for local_ip in all_ips:
+            if not _is_private_lan_ip(local_ip):
+                continue
+            parts = local_ip.split(".")
+            subnet = f"{parts[0]}.{parts[1]}.{parts[2]}."
+            if subnet in subnets_seen:
+                continue
+            subnets_seen.add(subnet)
+            for i in range(1, 255):
+                candidate = f"{subnet}{i}"
+                if candidate not in self_ips:
+                    probe_targets.append((candidate, 8000))
+            if len(subnets_seen) >= 3:
+                break
+
+        # Deduplicate targets
+        unique_targets = list(dict.fromkeys(probe_targets))
+        if unique_targets:
+            with ThreadPoolExecutor(max_workers=100) as executor:
+                future_to_target = {executor.submit(_probe_ip, ip, port): (ip, port) for ip, port in unique_targets}
+                for future in as_completed(future_to_target):
+                    res = future.result()
+                    if res and res["url"] not in seen_urls:
+                        seen_urls.add(res["url"])
+                        discovered.append(res)
 
     return {
         "my_ip": my_ip,
+        "lan_ips": all_ips,
         "my_port": 8000,
         "my_url": f"http://{my_ip}:8000",
         "remembered_peer": remembered_peer,
@@ -326,51 +437,62 @@ async def sync_with_peer(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    # 1. Connect to peer and verify health
-    try:
-        async with httpx.AsyncClient(timeout=4.0) as client:
+    lan_timeout = httpx.Timeout(60.0, connect=6.0)
+    async with httpx.AsyncClient(timeout=lan_timeout, trust_env=False) as client:
+        # 1. Connect to peer and verify health
+        try:
             health_resp = await client.get(f"{target_url}/health")
             if health_resp.status_code != 200 or health_resp.json().get("app") != "Vault":
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Target {target_url} is not a responsive Vault server.",
+                    detail=f"Target {target_url} is not a responsive Vault server (HTTP {health_resp.status_code}).",
                 )
-    except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Cannot reach Vault on peer at {target_url}. Ensure both devices are on the same Wi-Fi. Error: {str(e)}",
-        )
+        except HTTPException:
+            raise
+        except Exception as e:
+            err_msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            raise HTTPException(
+                status_code=502,
+                detail=f"Cannot reach Vault on peer at {target_url}. Ensure both devices are on the same Wi-Fi and port 8000 is open. ({err_msg})",
+            )
 
-    # 2. Fetch peer manifest
-    try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        # 2. Fetch peer manifest
+        try:
             manifest_resp = await client.get(f"{target_url}/api/v1/sync/manifest")
             if manifest_resp.status_code != 200:
-                raise HTTPException(status_code=502, detail="Failed to fetch peer sync manifest.")
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Peer at {target_url} returned HTTP {manifest_resp.status_code} for sync manifest: {manifest_resp.text[:200]}",
+                )
             remote_manifest = manifest_resp.json()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch manifest from {target_url}: {e}")
+        except HTTPException:
+            raise
+        except Exception as e:
+            err_msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to fetch peer manifest from {target_url} ({err_msg})",
+            )
 
-    remote_notes = remote_manifest.get("notes", [])
-    remote_attachments = remote_manifest.get("attachments", [])
-    remote_note_hashes = {n["id"]: n.get("file_hash", "") for n in remote_notes}
-    remote_img_hashes = {a["name"]: a.get("file_hash", "") for a in remote_attachments}
+        remote_notes = remote_manifest.get("notes", [])
+        remote_attachments = remote_manifest.get("attachments", [])
+        remote_note_hashes = {n["id"]: n.get("file_hash", "") for n in remote_notes}
+        remote_img_hashes = {a["name"]: a.get("file_hash", "") for a in remote_attachments}
 
-    local_notes_dir = services.vault.root_path / "nodes"
-    local_images_dir = services.vault.attachments_dir / "images"
-    local_notes_dir.mkdir(parents=True, exist_ok=True)
-    local_images_dir.mkdir(parents=True, exist_ok=True)
+        local_notes_dir = services.vault.root_path / "nodes"
+        local_images_dir = services.vault.attachments_dir / "images"
+        local_notes_dir.mkdir(parents=True, exist_ok=True)
+        local_images_dir.mkdir(parents=True, exist_ok=True)
 
-    notes_pulled = 0
-    images_pulled = 0
-    notes_pushed = 0
-    images_pushed = 0
+        notes_pulled = 0
+        images_pulled = 0
+        notes_pushed = 0
+        images_pushed = 0
 
-    direction = payload.direction.lower()
-    do_pull = direction in ["bidirectional", "pull"]
-    do_push = direction in ["bidirectional", "push"]
+        direction = payload.direction.lower()
+        do_pull = direction in ["bidirectional", "pull"]
+        do_push = direction in ["bidirectional", "push"]
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
         # ── Step A: PULL (Peer -> Local) ───────────────────────────────────────
         if do_pull:
             # Pull Notes

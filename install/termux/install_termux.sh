@@ -17,7 +17,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR/vault-app"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="$REPO_ROOT/vault-app"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
 VENV_DIR="$BACKEND_DIR/venv"
@@ -43,6 +44,7 @@ echo -e "${CYAN}========================================================${NC}"
 echo -e "${CYAN}             VAULT - Android Termux Installer           ${NC}"
 echo -e "${CYAN}       Local-First Personal Knowledge Graph on Android  ${NC}"
 echo -e "${CYAN}========================================================${NC}"
+echo -e "${GRAY}[INFO] Tip: If prompted for storage or package permissions, please tap Allow / Y.${NC}"
 
 # ── 1. Verify Termux environment ──────────────────────────────────────────────
 if [ -z "$TERMUX_VERSION" ] && [[ "$PREFIX" != *"com.termux"* ]] && ! command -v pkg > /dev/null 2>&1; then

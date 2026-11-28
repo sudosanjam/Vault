@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   Download,
   Eye,
   FileText,
   Folder,
-  FolderOpen,
   HelpCircle,
   Network,
   Plus,
@@ -26,6 +26,7 @@ import { Button } from '../ui/Button';
 
 export const Header: React.FC = () => {
   const {
+    activeNote,
     activeView,
     setActiveView,
     saveStatus,
@@ -36,6 +37,7 @@ export const Header: React.FC = () => {
     isRightPaneOpen,
     toggleLeftPane,
     toggleRightPane,
+    setIsReaderMode,
     setSearchModalOpen,
     setExportModalOpen,
     setBackupModalOpen,
@@ -83,18 +85,19 @@ export const Header: React.FC = () => {
     : 'Vault';
 
   return (
-    <header className="h-14 bg-white/80 dark:bg-vault-900/80 backdrop-blur-xl border-b border-vault-200 dark:border-vault-800 flex items-center justify-between px-4 select-none shrink-0 z-30 transition-colors">
-      {/* Left: Window / Sidebar Toggle + Brand + Vault Peek */}
-      <div className="flex items-center gap-3">
+    <>
+    <header className="h-14 bg-white/80 dark:bg-vault-900/80 backdrop-blur-xl border-b border-vault-200 dark:border-vault-800 flex items-center justify-between px-2.5 sm:px-4 gap-1.5 sm:gap-2 select-none shrink-0 z-30 transition-colors">
+      {/* Left: Sidebar Toggle + Brand + Vault Pill + Search */}
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         <button
           onClick={toggleLeftPane}
           title={isLeftPaneOpen ? 'Collapse Explorer (Ctrl+\\)' : 'Expand Explorer (Ctrl+\\)'}
-          className="text-vault-500 hover:text-vault-900 dark:text-vault-400 dark:hover:text-vault-100 p-1.5 rounded-lg hover:bg-vault-100 dark:hover:bg-vault-800/70 transition-colors"
+          className="text-vault-500 hover:text-vault-900 dark:text-vault-400 dark:hover:text-vault-100 p-1.5 rounded-lg hover:bg-vault-100 dark:hover:bg-vault-800/70 transition-colors shrink-0"
         >
           {isLeftPaneOpen ? <SidebarClose size={17} /> : <SidebarOpen size={17} />}
         </button>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -103,7 +106,7 @@ export const Header: React.FC = () => {
                 setTimeout(() => setIsRefreshing(false), 500);
               });
             }}
-            className="flex items-center gap-2 cursor-pointer group focus:outline-none"
+            className="flex items-center gap-1.5 sm:gap-2 cursor-pointer group focus:outline-none shrink-0"
             title="Vault - Click to refresh vault"
           >
             <div className="w-7 h-7 rounded-lg overflow-hidden flex items-center justify-center shadow-xs transition-transform group-hover:scale-105 active:scale-95">
@@ -114,7 +117,7 @@ export const Header: React.FC = () => {
                 className={`w-6 h-6 object-contain transition-transform duration-500 ${isRefreshing ? 'animate-spin' : ''}`}
               />
             </div>
-            <span className="font-extrabold text-sm tracking-tight text-vault-900 dark:text-vault-50">
+            <span className="hidden sm:inline font-extrabold text-sm tracking-tight text-vault-900 dark:text-vault-50">
               Vault
             </span>
           </button>
@@ -122,34 +125,35 @@ export const Header: React.FC = () => {
           {/* Clean Apple-style Vault Folder Button */}
           <button
             onClick={() => setVaultPickerModalOpen(true)}
-            className="group flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-vault-100/80 hover:bg-vault-200 dark:bg-vault-800/80 dark:hover:bg-vault-700/80 border border-vault-200 dark:border-vault-700/60 text-vault-700 dark:text-vault-300 transition-all text-xs"
+            className="group flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-vault-100/80 hover:bg-vault-200 dark:bg-vault-800/80 dark:hover:bg-vault-700/80 border border-vault-200 dark:border-vault-700/60 text-vault-700 dark:text-vault-300 transition-all text-xs min-w-0"
             title={`Active Vault:\n${vaultInfo?.vault_path || 'Loading...'}\n\nClick to switch or create vaults.`}
           >
             <Folder className="w-3 h-3 text-amber-500 shrink-0" />
-            <span className="font-medium text-[11px] max-w-[120px] truncate text-vault-800 dark:text-vault-200">
+            <span className="font-medium text-[11px] max-w-[80px] sm:max-w-[120px] truncate text-vault-800 dark:text-vault-200">
               {vaultFolderName}
             </span>
             <ChevronDown className="w-3 h-3 text-vault-400 group-hover:text-vault-200 shrink-0" />
           </button>
         </div>
 
-        {/* Search Bar Pill */}
+        {/* Search Button (Compact on mobile, pill on sm+) */}
         <button
           onClick={() => setSearchModalOpen(true)}
-          className="hidden sm:flex items-center gap-2 px-3 py-1.5 text-xs text-vault-400 dark:text-vault-400 bg-vault-100/70 dark:bg-vault-800/50 hover:bg-vault-200 dark:hover:bg-vault-700/70 border border-vault-200 dark:border-vault-700/60 rounded-full transition-all w-44 justify-between"
+          title="Search notes (Ctrl+K)"
+          className="flex items-center gap-2 p-1.5 sm:px-3 sm:py-1.5 text-xs text-vault-400 dark:text-vault-400 bg-vault-100/70 dark:bg-vault-800/50 hover:bg-vault-200 dark:hover:bg-vault-700/70 border border-vault-200 dark:border-vault-700/60 rounded-full transition-all sm:w-44 sm:justify-between shrink-0"
         >
           <span className="flex items-center gap-1.5">
-            <Search size={13} />
-            <span className="text-[11px]">Search notes...</span>
+            <Search size={14} />
+            <span className="hidden sm:inline text-[11px]">Search notes...</span>
           </span>
-          <kbd className="font-mono text-[9px] bg-white dark:bg-vault-900 px-1.5 py-0.5 rounded border border-vault-200 dark:border-vault-700 text-vault-500">
+          <kbd className="hidden sm:inline font-mono text-[9px] bg-white dark:bg-vault-900 px-1.5 py-0.5 rounded border border-vault-200 dark:border-vault-700 text-vault-500">
             Ctrl+K
           </kbd>
         </button>
       </div>
 
-      {/* Center: Apple macOS Segmented Pill Control */}
-      <div className="flex items-center p-1 bg-vault-100/80 dark:bg-vault-800/60 border border-vault-200 dark:border-vault-700/60 rounded-xl shadow-xs">
+      {/* Center: Apple macOS Segmented Pill Control (Desktop) */}
+      <div className="hidden md:flex items-center p-1 bg-vault-100/80 dark:bg-vault-800/60 border border-vault-200 dark:border-vault-700/60 rounded-xl shadow-xs">
         <button
           onClick={() => setActiveView('editor')}
           className={`flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg transition-all duration-150 ${
@@ -234,14 +238,27 @@ export const Header: React.FC = () => {
           )}
         </div>
 
+        {/* Reader Mode Quick Button */}
+        {activeNote && (
+          <button
+            type="button"
+            onClick={() => setIsReaderMode(true)}
+            title="Reader Mode (distraction-free reading)"
+            className="flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-full text-xs font-medium border border-vault-200 dark:border-vault-700/80 bg-vault-50/80 dark:bg-vault-800/60 hover:bg-vault-100 dark:hover:bg-vault-700/70 text-vault-700 dark:text-vault-200 hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] transition-all shadow-2xs"
+          >
+            <BookOpen size={14} />
+            <span className="hidden lg:inline">Reader</span>
+          </button>
+        )}
+
         {/* Mobile & LAN Sync Button */}
         <button
           type="button"
           onClick={() => setSyncModalOpen(true)}
           title="Sync notes with Android / PC over local Wi-Fi"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-vault-200 dark:border-vault-700/80 bg-vault-50/80 dark:bg-vault-800/60 hover:bg-vault-100 dark:hover:bg-vault-700/70 text-vault-700 dark:text-vault-200 hover:border-teal-500/50 hover:text-teal-400 dark:hover:text-teal-300 transition-all shadow-2xs"
+          className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full text-xs font-medium border border-vault-200 dark:border-vault-700/80 bg-vault-50/80 dark:bg-vault-800/60 hover:bg-vault-100 dark:hover:bg-vault-700/70 text-vault-700 dark:text-vault-200 hover:border-teal-500/50 hover:text-teal-400 dark:hover:text-teal-300 transition-all shadow-2xs"
         >
-          <Wifi size={13} className="text-teal-400" />
+          <Wifi size={14} className="text-teal-400" />
           <span className="hidden sm:inline">Sync</span>
         </button>
 
@@ -249,11 +266,12 @@ export const Header: React.FC = () => {
         <Button
           variant="primary"
           size="sm"
-          icon={<Plus size={13} />}
+          icon={<Plus size={14} />}
           onClick={() => setCreateNoteModalOpen(true)}
-          className="rounded-full shadow-xs"
+          className="rounded-full shadow-xs px-2.5 sm:px-3"
+          title="Create New Note (Ctrl+N)"
         >
-          New Note
+          <span className="hidden sm:inline">New Note</span>
         </Button>
 
         {/* Tools Sub-Menu */}
@@ -292,32 +310,6 @@ export const Header: React.FC = () => {
                 <div>
                   <div className="font-semibold">Vault Backups</div>
                   <div className="text-[10px] text-vault-400">Snapshots & ZIP restore</div>
-                </div>
-              </button>
-              <button
-                onClick={() => {
-                  setToolsMenuOpen(false);
-                  setVaultPickerModalOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-vault-100 dark:hover:bg-vault-800 text-vault-700 dark:text-vault-200 transition-colors text-left"
-              >
-                <FolderOpen size={14} className="text-sky-400" />
-                <div>
-                  <div className="font-semibold">Switch Vault</div>
-                  <div className="text-[10px] text-vault-400">Explore & manage locations</div>
-                </div>
-              </button>
-              <button
-                onClick={() => {
-                  setToolsMenuOpen(false);
-                  setSyncModalOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-vault-100 dark:hover:bg-vault-800 text-vault-700 dark:text-vault-200 transition-colors text-left"
-              >
-                <Wifi size={14} className="text-teal-400" />
-                <div>
-                  <div className="font-semibold">Mobile & LAN Sync</div>
-                  <div className="text-[10px] text-vault-400">Sync with Phone or PC over Wi-Fi</div>
                 </div>
               </button>
               <div className="border-t border-vault-200 dark:border-vault-800 my-1" />
@@ -359,5 +351,30 @@ export const Header: React.FC = () => {
         </button>
       </div>
     </header>
+
+    {/* Mobile View Switcher Sub-Bar (prevents cramped header on Android) */}
+    <div className="flex md:hidden items-center justify-around px-2 py-1.5 bg-vault-50/90 dark:bg-vault-900/90 border-b border-vault-200 dark:border-vault-800 shrink-0 z-20">
+      {([
+        { id: 'editor', label: 'Editor', Icon: FileText },
+        { id: 'preview', label: 'Preview', Icon: Eye },
+        { id: 'graph', label: 'Graph', Icon: Network },
+        { id: 'table', label: 'Table', Icon: Table },
+      ] as const).map(({ id, label, Icon }) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => setActiveView(id)}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+            activeView === id
+              ? 'bg-white dark:bg-vault-800 text-[var(--accent-primary)] shadow-xs'
+              : 'text-vault-500 dark:text-vault-400'
+          }`}
+        >
+          <Icon size={14} />
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
+    </>
   );
 };

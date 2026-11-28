@@ -120,8 +120,8 @@ export const SyncModal: React.FC = () => {
   };
 
   const termuxSyncCommand = myInfo?.my_ip
-    ? `./sync.sh ${myInfo.my_ip} ${myInfo.my_port} ~/vault-sync --bidirectional`
-    : './sync.sh <desktop-ip> 8000 ~/vault-sync --bidirectional';
+    ? `./install/termux/sync.sh ${myInfo.my_ip} ${myInfo.my_port} ~/vault-sync --bidirectional`
+    : './install/termux/sync.sh <desktop-ip> 8000 ~/vault-sync --bidirectional';
 
   const handleCopyCommand = () => {
     navigator.clipboard.writeText(termuxSyncCommand).then(() => {

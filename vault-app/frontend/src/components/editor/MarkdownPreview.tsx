@@ -1,21 +1,34 @@
 import React, { useState } from 'react';
 import { useVault } from '../../state/VaultContext';
 import { Badge } from '../ui/Badge';
-import { Code, Eye } from 'lucide-react';
+import { BookOpen, Code, Eye } from 'lucide-react';
 
-export const MarkdownPreview: React.FC = () => {
-  const { activeNote, selectNode, notesSummary } = useVault();
+interface MarkdownPreviewProps {
+  readerMode?: boolean;
+}
+
+export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ readerMode = false }) => {
+  const { activeNote, selectNode, notesSummary, setIsReaderMode } = useVault();
   const [showRaw, setShowRaw] = useState(false);
 
   if (!activeNote) {
     return (
-      <div className="flex-1 flex items-center justify-center text-vault-400 text-sm">
-        Select a note to preview.
+      <div className="flex-1 flex items-center justify-center text-vault-400 text-sm p-6 text-center">
+        Select a note to preview or read.
       </div>
     );
   }
 
   const { metadata, content } = activeNote;
+  const canvasBg = metadata.custom_properties?.canvas_bg || 'plain';
+  const bgClass =
+    canvasBg === 'ruled'
+      ? 'note-bg-ruled'
+      : canvasBg === 'dots'
+        ? 'note-bg-dots'
+        : canvasBg === 'grid'
+          ? 'note-bg-grid'
+          : 'note-bg-plain';
 
   const isHtml = /<[a-z][\s\S]*>/i.test(content);
 
@@ -101,37 +114,64 @@ export const MarkdownPreview: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-white dark:bg-vault-900 overflow-hidden">
-      {/* Header bar */}
-      <div className="h-10 px-6 bg-vault-50/80 dark:bg-vault-950/50 backdrop-blur-md border-b border-vault-200 dark:border-vault-800 flex items-center justify-between shrink-0 select-none">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent-primary)] uppercase tracking-wider">
-            {metadata.note_type}
-          </span>
-          {metadata.tags.map(t => (
-            <Badge key={t} variant="default" size="sm">
-              #{t}
-            </Badge>
-          ))}
-        </div>
+    <div className={`flex-1 flex flex-col h-full bg-white dark:bg-vault-900 overflow-hidden select-text ${bgClass}`}>
+      {/* Header bar (hidden in Reader Mode for zero distractions) */}
+      {!readerMode && (
+        <div className="h-10 px-3 sm:px-6 bg-vault-50/80 dark:bg-vault-950/50 backdrop-blur-md border-b border-vault-200 dark:border-vault-800 flex items-center justify-between gap-2 shrink-0 select-none">
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none">
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent-primary)] uppercase tracking-wider shrink-0">
+              {metadata.note_type}
+            </span>
+            {metadata.tags.map(t => (
+              <Badge key={t} variant="default" size="sm">
+                #{t}
+              </Badge>
+            ))}
+          </div>
 
-        <button
-          onClick={() => setShowRaw(!showRaw)}
-          className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-vault-600 dark:text-vault-400 hover:bg-vault-200 dark:hover:bg-vault-800 rounded-lg transition-colors"
-        >
-          {showRaw ? <Eye size={13} /> : <Code size={13} />}
-          <span>{showRaw ? 'Rendered View' : 'Raw Content'}</span>
-        </button>
-      </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsReaderMode(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--accent-primary)] bg-[var(--accent-muted)] hover:opacity-90 rounded-lg transition-colors"
+              title="Open distraction-free Reader Mode"
+            >
+              <BookOpen size={13} />
+              <span className="hidden sm:inline">Reader Mode</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRaw(!showRaw)}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-vault-600 dark:text-vault-400 hover:bg-vault-200 dark:hover:bg-vault-800 rounded-lg transition-colors"
+            >
+              {showRaw ? <Eye size={13} /> : <Code size={13} />}
+              <span className="hidden sm:inline">{showRaw ? 'Rendered View' : 'Raw Content'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-8 sm:p-10">
-        <div className="max-w-4xl mx-auto">
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-vault-900 dark:text-vault-50 mb-6 pb-3 border-b border-vault-200 dark:border-vault-800">
+      <div className={`flex-1 overflow-y-auto ${readerMode ? 'px-4 py-12 sm:px-10 sm:py-14' : 'px-4 py-6 sm:p-10'}`}>
+        <div className="max-w-3xl mx-auto">
+          {readerMode && metadata.tags.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1.5 mb-3">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent-primary)] uppercase tracking-wider">
+                {metadata.note_type}
+              </span>
+              {metadata.tags.map(t => (
+                <Badge key={t} variant="default" size="sm">
+                  #{t}
+                </Badge>
+              ))}
+            </div>
+          )}
+
+          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-vault-900 dark:text-vault-50 mb-6 pb-3 border-b border-vault-200 dark:border-vault-800">
             {metadata.title}
           </h1>
 
-          {showRaw ? (
+          {showRaw && !readerMode ? (
             <pre className="p-4 bg-vault-100 dark:bg-vault-800/80 rounded-2xl font-mono text-xs text-vault-800 dark:text-vault-200 border border-vault-200 dark:border-vault-700/80 overflow-x-auto whitespace-pre-wrap">
               {content}
             </pre>

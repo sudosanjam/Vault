@@ -8,7 +8,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR/vault-app"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="$REPO_ROOT/vault-app"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
 VENV_DIR="$BACKEND_DIR/venv"
@@ -243,14 +244,21 @@ fi
 # 3. Server Launch
 # ------------------------------------------------------------------------------
 
-# Resolve default active vault
+# Resolve default active vault (prioritize persisted session selection)
+if [ -z "$VAULT_PATH" ] && [ -f "$REPO_ROOT/vault_session.json" ]; then
+    SAVED_PATH=$(grep '"active_vault_path"' "$REPO_ROOT/vault_session.json" 2>/dev/null | sed -E 's/.*"active_vault_path": *"([^"]+)".*/\1/' || true)
+    if [ -n "$SAVED_PATH" ] && [ -d "$SAVED_PATH" ]; then
+        VAULT_PATH="$SAVED_PATH"
+    fi
+fi
+
 if [ -z "$VAULT_PATH" ]; then
-    if [ -n "$VAULT_DIRECTORY" ]; then
+    if [ -n "${VAULT_DIRECTORY:-}" ]; then
         VAULT_PATH="$VAULT_DIRECTORY"
-    elif [ -d "$SCRIPT_DIR/VaultSample" ]; then
-        VAULT_PATH="$SCRIPT_DIR/VaultSample"
+    elif [ -d "$REPO_ROOT/VaultSample" ]; then
+        VAULT_PATH="$REPO_ROOT/VaultSample"
     else
-        VAULT_PATH="$SCRIPT_DIR/VaultData"
+        VAULT_PATH="$REPO_ROOT/VaultData"
     fi
 fi
 

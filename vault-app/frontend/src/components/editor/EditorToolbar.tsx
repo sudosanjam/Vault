@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Editor } from '@tiptap/react';
 import {
   Bold,
@@ -41,22 +42,56 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
 }) => {
   const [dividerMenuOpen, setDividerMenuOpen] = useState(false);
   const [bgMenuOpen, setBgMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const dividerRef = useRef<HTMLDivElement>(null);
   const bgRef = useRef<HTMLDivElement>(null);
+  const dividerPortalRef = useRef<HTMLDivElement>(null);
+  const bgPortalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (dividerRef.current && !dividerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        dividerRef.current &&
+        !dividerRef.current.contains(target) &&
+        (!dividerPortalRef.current || !dividerPortalRef.current.contains(target))
+      ) {
         setDividerMenuOpen(false);
       }
-      if (bgRef.current && !bgRef.current.contains(e.target as Node)) {
+      if (
+        bgRef.current &&
+        !bgRef.current.contains(target) &&
+        (!bgPortalRef.current || !bgPortalRef.current.contains(target))
+      ) {
         setBgMenuOpen(false);
       }
     };
+    const handleScrollOrResize = () => {
+      setDividerMenuOpen(false);
+      setBgMenuOpen(false);
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
   }, []);
+
+  const openAnchoredMenu = (el: HTMLElement | null, menuWidth: number, which: 'divider' | 'bg') => {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 12));
+    setMenuPos({ top: rect.bottom + 6, left: clampedLeft });
+    if (which === 'divider') {
+      setBgMenuOpen(false);
+      setDividerMenuOpen(prev => !prev);
+    } else {
+      setDividerMenuOpen(false);
+      setBgMenuOpen(prev => !prev);
+    }
+  };
 
   if (!editor) return null;
 
@@ -70,15 +105,21 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   const insertDivider = (type: 'solid' | 'dashed' | 'dotted' | 'block') => {
     if (!editor) return;
     setDividerMenuOpen(false);
-    if (type === 'solid') {
-      editor.chain().focus().setHorizontalRule().run();
-    } else if (type === 'dashed') {
-      editor.chain().focus().insertContent('<hr class="divider-dashed" /><p></p>').run();
-    } else if (type === 'dotted') {
-      editor.chain().focus().insertContent('<hr class="divider-dotted" /><p></p>').run();
-    } else if (type === 'block') {
-      editor.chain().focus().insertContent('<hr class="divider-block" /><p></p>').run();
-    }
+    const classMap: Record<typeof type, string | null> = {
+      solid: null,
+      dashed: 'divider-dashed',
+      dotted: 'divider-dotted',
+      block: 'divider-block',
+    };
+    const cls = classMap[type];
+    editor
+      .chain()
+      .focus()
+      .insertContent([
+        { type: 'horizontalRule', attrs: cls ? { class: cls } : {} },
+        { type: 'paragraph' },
+      ])
+      .run();
   };
 
   const insertSectionBanner = () => {
@@ -100,7 +141,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   ];
 
   return (
-    <div className="relative z-30 flex flex-wrap items-center gap-1 px-4 py-2 bg-vault-50 dark:bg-vault-900 border-b border-vault-200 dark:border-vault-800 text-xs shrink-0 select-none">
+    <div className="relative z-20 flex flex-nowrap md:flex-wrap items-center gap-1 px-2.5 sm:px-4 py-1.5 sm:py-2 bg-vault-50 dark:bg-vault-900 border-b border-vault-200 dark:border-vault-800 text-xs shrink-0 select-none overflow-x-auto scrollbar-none">
       {/* Headings Group */}
       <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-vault-200/40 dark:bg-vault-800/40 border border-vault-200/60 dark:border-vault-700/40">
         <button
@@ -241,7 +282,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
       <div className="relative" ref={dividerRef}>
         <button
           type="button"
-          onClick={() => setDividerMenuOpen(!dividerMenuOpen)}
+          onClick={() => openAnchoredMenu(dividerRef.current, 192, 'divider')}
           className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-vault-600 dark:text-vault-300 hover:bg-vault-100 dark:hover:bg-vault-800/80 transition-colors"
           title="Insert Section Divider"
         >
@@ -250,8 +291,12 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           <ChevronDown size={10} className="text-vault-400" />
         </button>
 
-        {dividerMenuOpen && (
-          <div className="absolute left-0 mt-1.5 w-48 bg-white dark:bg-[#151722] border border-vault-200 dark:border-vault-700 rounded-xl shadow-2xl p-1.5 z-50 text-xs space-y-1 animate-scale-in">
+        {dividerMenuOpen && createPortal(
+          <div
+            ref={dividerPortalRef}
+            style={{ top: menuPos.top, left: menuPos.left }}
+            className="fixed w-48 bg-white dark:bg-[#151722] border border-vault-200 dark:border-vault-700 rounded-xl shadow-2xl p-1.5 z-[9999] text-xs space-y-1 animate-scale-in"
+          >
             <button
               type="button"
               onMouseDown={(e) => {
@@ -261,7 +306,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-vault-100 dark:hover:bg-vault-800 text-left text-vault-800 dark:text-vault-200 cursor-pointer"
             >
               <span>Solid Line</span>
-              <span className="w-10 h-[1px] bg-vault-400" />
+              <span className="w-10 h-[3px] rounded-full bg-[var(--accent-primary)]" />
             </button>
             <button
               type="button"
@@ -272,7 +317,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-vault-100 dark:hover:bg-vault-800 text-left text-vault-800 dark:text-vault-200 cursor-pointer"
             >
               <span>Dashed Line</span>
-              <span className="w-10 border-t border-dashed border-vault-400" />
+              <span className="w-10 border-t-2 border-dashed border-[var(--accent-primary)]" />
             </button>
             <button
               type="button"
@@ -283,7 +328,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-vault-100 dark:hover:bg-vault-800 text-left text-vault-800 dark:text-vault-200 cursor-pointer"
             >
               <span>Dotted Line</span>
-              <span className="w-10 border-t-2 border-dotted border-vault-400" />
+              <span className="w-10 border-t-[3px] border-dotted border-[var(--accent-primary)]" />
             </button>
             <button
               type="button"
@@ -294,9 +339,10 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-vault-100 dark:hover:bg-vault-800 text-left text-vault-800 dark:text-vault-200 cursor-pointer"
             >
               <span>Accent Ribbon</span>
-              <span className="w-10 h-1.5 rounded-full bg-gradient-to-r from-[var(--accent-primary)] to-[var(--accent-secondary)]" />
+              <span className="w-10 h-2 rounded-full bg-gradient-to-r from-[var(--accent-primary)] to-[var(--accent-secondary)]" />
             </button>
-          </div>
+          </div>,
+          document.body
         )}
       </div>
 
@@ -307,7 +353,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
         <div className="relative" ref={bgRef}>
           <button
             type="button"
-            onClick={() => setBgMenuOpen(!bgMenuOpen)}
+            onClick={() => openAnchoredMenu(bgRef.current, 208, 'bg')}
             className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-vault-600 dark:text-vault-300 hover:bg-vault-100 dark:hover:bg-vault-800/80 transition-colors"
             title="Note Canvas Pattern Background"
           >
@@ -316,8 +362,12 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
             <ChevronDown size={10} className="text-vault-400" />
           </button>
 
-          {bgMenuOpen && (
-            <div className="absolute left-0 mt-1.5 w-52 bg-white dark:bg-[#151722] border border-vault-200 dark:border-vault-700 rounded-xl shadow-2xl p-1.5 z-50 text-xs space-y-1 animate-scale-in">
+          {bgMenuOpen && createPortal(
+            <div
+              ref={bgPortalRef}
+              style={{ top: menuPos.top, left: menuPos.left }}
+              className="fixed w-52 bg-white dark:bg-[#151722] border border-vault-200 dark:border-vault-700 rounded-xl shadow-2xl p-1.5 z-[9999] text-xs space-y-1 animate-scale-in"
+            >
               <div className="px-2.5 py-1 text-[10px] font-bold text-vault-400 uppercase tracking-wider">
                 Note Background
               </div>
@@ -343,7 +393,8 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                   {canvasBg === opt.id && <span className="text-xs font-bold text-[var(--accent-primary)]">✓</span>}
                 </button>
               ))}
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       )}

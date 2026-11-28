@@ -22,7 +22,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SYNC_CLIENT="$SCRIPT_DIR/vault-app/scripts/sync_client.py"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SYNC_CLIENT="$REPO_ROOT/vault-app/scripts/sync_client.py"
 
 HOST="${1:-}"
 PORT="${2:-8000}"

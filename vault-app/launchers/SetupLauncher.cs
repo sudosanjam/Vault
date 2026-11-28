@@ -139,7 +139,11 @@ namespace Vault
 
             string sourceFile = Path.Combine(rootDir, @"vault-app\launchers\VaultLauncher.cs");
             string targetExe = Path.Combine(rootDir, "vault.exe");
-            string iconFile = Path.Combine(rootDir, "vault.ico");
+            string iconFile = Path.Combine(rootDir, @"vault-app\assets\icons\vault.ico");
+            if (!File.Exists(iconFile))
+            {
+                iconFile = Path.Combine(rootDir, "vault.ico");
+            }
 
             if (!File.Exists(sourceFile))
             {

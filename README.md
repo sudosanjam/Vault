@@ -15,12 +15,12 @@ Vault is a production-quality, local-first personal knowledge management applica
 ## Quick Start (Classic Game Executables & Scripts)
 
 ### Windows Executable Suite (Classic Game Style)
-- **First-Time Setup:** Run [`setup.exe`](setup.exe) ([`setup.ico`](setup.ico))
+- **First-Time Setup:** Run [`setup.exe`](setup.exe)
   - Vintage PC installer console that validates Python 3 and Node.js, installs dependencies, builds the frontend, links attachments, and **generates `vault.exe`**.
-- **Launch Vault:** Double-click [`vault.exe`](vault.exe) ([`vault.ico`](vault.ico)) (generated upon running `setup.exe`).
-- **Update Application:** Run [`update.exe`](update.exe) ([`update.ico`](update.ico))
+- **Launch Vault:** Double-click [`vault.exe`](vault.exe) (generated upon running `setup.exe`).
+- **Update Application:** Run [`update.exe`](update.exe)
   - Checks GitHub (`sudosanjam/Vault`) for incoming patches, compares commits, pulls updates, rebuilds the application, and relaunches `vault.exe`.
-- **Scripts Alternative:** [`start.bat`](start.bat) / [`start.ps1`](start.ps1) and [`stop.bat`](stop.bat) / [`stop.ps1`](stop.ps1).
+- **Scripts Alternative (`install/windows/`):** [`install/windows/start.bat`](install/windows/start.bat) / [`install/windows/start.ps1`](install/windows/start.ps1) and [`install/windows/stop.bat`](install/windows/stop.bat) / [`install/windows/stop.ps1`](install/windows/stop.ps1).
 
 ---
 
@@ -39,30 +39,30 @@ Switch palettes seamlessly inside **System Preferences** (Preferences & Settings
 
 ---
 
-### Linux
-- **Launch Vault (All-In-One Script):** Run [`./start.sh`](start.sh)
+### Linux (`install/linux/`)
+- **Launch Vault (All-In-One Script):** Run [`./install/linux/start.sh`](install/linux/start.sh)
   ```bash
-  chmod +x start.sh && ./start.sh
+  chmod +x install/linux/*.sh && ./install/linux/start.sh
   ```
   - Automatically detects Linux distribution (`apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk`).
   - Checks and automatically installs missing system packages (`python3`, `python3-venv`, `python3-pip`, `nodejs`, `npm`, `curl`).
   - Configures the environment, builds the production frontend, launches the server, and opens your browser.
-- **Stop Server:** Run [`./stop.sh`](stop.sh)
-- **Setup Only:** Run [`./start.sh --setup-only`](start.sh) or [`./setup.sh`](setup.sh)
+- **Stop Server:** Run [`./install/linux/stop.sh`](install/linux/stop.sh)
+- **Setup Only:** Run [`./install/linux/start.sh --setup-only`](install/linux/start.sh) or [`./install/linux/setup.sh`](install/linux/setup.sh)
 
-### Android (Termux)
-- **One-Click Install & Run:** Run [`./install_termux`](install_termux) (or [`./install_termux.sh`](install_termux.sh))
+### Android / Termux (`install/termux/`)
+- **One-Click Install & Run:** Run [`./install/termux/install_termux`](install/termux/install_termux) (or [`./install/termux/install_termux.sh`](install/termux/install_termux.sh))
   ```bash
   pkg update && pkg install git
   git clone https://github.com/sudosanjam/Vault.git
   cd Vault
-  chmod +x install_termux install_termux.sh start_termux.sh stop_termux.sh
-  ./install_termux
+  chmod +x install/termux/*
+  ./install/termux/install_termux
   ```
   - Automatically installs Termux Python, Node.js LTS, and native compiler packages.
   - Prepares virtualenv and compiles production frontend SPA.
   - Launches Vault on `127.0.0.1:8000` and automatically opens Chrome or your default Android browser.
-- **Start Later:** Run [`./start_termux.sh`](start_termux.sh)
+- **Start Later:** Run [`./install/termux/start_termux.sh`](install/termux/start_termux.sh)
 - **Stop Server:** Run [`./stop_termux.sh`](stop_termux.sh)
 
 ---

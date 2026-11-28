@@ -7,7 +7,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR/vault-app"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="$REPO_ROOT/vault-app"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 VENV_PYTHON="$BACKEND_DIR/venv/bin/python"
 
@@ -51,8 +52,8 @@ done
 
 # Resolve active vault directory
 # Check if persistent session file specifies custom vault first
-if [ -z "$VAULT_DIRECTORY" ] && [ -f "$SCRIPT_DIR/vault_session.json" ]; then
-    SAVED_PATH=$(grep '"active_vault_path"' "$SCRIPT_DIR/vault_session.json" 2>/dev/null | sed -E 's/.*"active_vault_path": *"([^"]+)".*/\1/' || true)
+if [ -z "$VAULT_DIRECTORY" ] && [ -f "$REPO_ROOT/vault_session.json" ]; then
+    SAVED_PATH=$(grep '"active_vault_path"' "$REPO_ROOT/vault_session.json" 2>/dev/null | sed -E 's/.*"active_vault_path": *"([^"]+)".*/\1/' || true)
     if [ -n "$SAVED_PATH" ] && [ -d "$SAVED_PATH" ]; then
         VAULT_DIRECTORY="$SAVED_PATH"
     fi
@@ -62,10 +63,10 @@ fi
 if [ -z "$VAULT_DIRECTORY" ]; then
     if [ -d "$HOME/storage/shared/Documents/Vault" ]; then
         VAULT_DIRECTORY="$HOME/storage/shared/Documents/Vault"
-    elif [ -d "$SCRIPT_DIR/VaultSample" ]; then
-        VAULT_DIRECTORY="$SCRIPT_DIR/VaultSample"
+    elif [ -d "$REPO_ROOT/VaultSample" ]; then
+        VAULT_DIRECTORY="$REPO_ROOT/VaultSample"
     else
-        VAULT_DIRECTORY="$SCRIPT_DIR/VaultData"
+        VAULT_DIRECTORY="$REPO_ROOT/VaultData"
     fi
 fi
 

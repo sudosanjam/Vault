@@ -1,9 +1,9 @@
 import React from 'react';
-import { FileText, Plus, X } from 'lucide-react';
+import { FileText, X } from 'lucide-react';
 import { useVault } from '../../state/VaultContext';
 
 export const TabsBar: React.FC = () => {
-  const { openTabs, selectedNodeId, selectNode, closeTab, notesSummary, setCreateNoteModalOpen } =
+  const { openTabs, selectedNodeId, selectNode, closeTab, notesSummary } =
     useVault();
 
   if (openTabs.length === 0) return null;
@@ -36,21 +36,13 @@ export const TabsBar: React.FC = () => {
                 e.stopPropagation();
                 closeTab(tabId);
               }}
-              className="opacity-0 group-hover:opacity-100 hover:bg-vault-200 dark:hover:bg-vault-700/80 rounded p-0.5 text-vault-400 hover:text-vault-700 dark:hover:text-vault-200 transition-all"
+              className="opacity-70 md:opacity-0 md:group-hover:opacity-100 hover:bg-vault-200 dark:hover:bg-vault-700/80 rounded p-0.5 text-vault-400 hover:text-vault-700 dark:hover:text-vault-200 transition-all"
             >
               <X size={11} />
             </button>
           </div>
         );
       })}
-
-      <button
-        onClick={() => setCreateNoteModalOpen(true)}
-        title="New Note Tab"
-        className="text-vault-400 hover:text-vault-700 dark:hover:text-vault-200 p-1.5 rounded-lg hover:bg-vault-200/50 dark:hover:bg-vault-800 transition-colors ml-1"
-      >
-        <Plus size={13} />
-      </button>
     </div>
   );
 };

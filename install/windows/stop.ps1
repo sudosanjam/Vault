@@ -4,7 +4,8 @@ param (
 )
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$StopScript = Join-Path $ScriptDir "vault-app\scripts\stop.ps1"
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
+$StopScript = Join-Path $RepoRoot "vault-app\scripts\stop.ps1"
 
 if (-not (Test-Path $StopScript)) {
     Write-Error "Could not find vault-app\scripts\stop.ps1"
