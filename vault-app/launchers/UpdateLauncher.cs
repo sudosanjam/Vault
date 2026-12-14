@@ -43,7 +43,7 @@ namespace Vault
                         using (Process wp = Process.Start(new ProcessStartInfo
                         {
                             FileName = "winget.exe",
-                            Arguments = "install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent",
+                            Arguments = "install -e --id Git.Git --source winget --accept-package-agreements --accept-source-agreements --silent",
                             UseShellExecute = false
                         }))
                         {
@@ -195,13 +195,28 @@ namespace Vault
             }
         }
 
+        static string ResolveGitExe()
+        {
+            string[] candidates = new string[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Git\cmd\git.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Git\cmd\git.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Git\cmd\git.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c)) return c;
+            }
+            return "git";
+        }
+
         static string RunGitCommand(string workingDir, string arguments)
         {
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo
                 {
-                    FileName = "git",
+                    FileName = ResolveGitExe(),
                     Arguments = arguments,
                     WorkingDirectory = workingDir,
                     RedirectStandardOutput = true,

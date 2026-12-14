@@ -1,15 +1,70 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 
 namespace Vault
 {
     class SetupLauncher
     {
+        static bool IsAdministrator()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    WindowsPrincipal principal = new WindowsPrincipal(id);
+                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         static void Main(string[] args)
         {
             Console.Title = "Vault Setup & Environment Initializer";
             string rootDir = AppDomain.CurrentDomain.BaseDirectory;
+
+            bool noElevate = false;
+            foreach (string a in args)
+            {
+                if (a == "--no-elevate") noElevate = true;
+            }
+
+            // Request a single UAC elevation upfront so Git/Python/Node/Firewall install cleanly
+            if (!IsAdministrator() && !noElevate)
+            {
+                try
+                {
+                    Console.ForegroundColor = ConsoleColor.Cyan;
+                    Console.WriteLine(" [*] Requesting Administrator permission (UAC) for one-click setup...");
+                    Console.WriteLine("     Please click 'Yes' so Git, Python, Node.js, and Firewall rules can be configured.");
+                    Console.ResetColor();
+                    string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                    ProcessStartInfo elevPsi = new ProcessStartInfo
+                    {
+                        FileName = selfExe,
+                        Arguments = "--no-elevate",
+                        WorkingDirectory = rootDir,
+                        Verb = "runas",
+                        UseShellExecute = true
+                    };
+                    Process elevProc = Process.Start(elevPsi);
+                    if (elevProc != null)
+                    {
+                        return;
+                    }
+                }
+                catch
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.WriteLine(" [WARN] Continuing without Administrator privileges (user-level install).");
+                    Console.ResetColor();
+                }
+            }
 
             Console.ForegroundColor = ConsoleColor.Cyan;
             Console.WriteLine(@"  ========================================================================");
@@ -76,7 +131,7 @@ namespace Vault
 
             // Setup succeeded: Generate vault.exe for the user
             Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n [*] Generating game launcher executable (vault.exe)...");
+            Console.WriteLine("\n [*] Generating Vault launcher executable (vault.exe)...");
             Console.ResetColor();
 
             bool launcherCreated = CompileVaultLauncher(rootDir);

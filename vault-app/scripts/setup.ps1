@@ -1,4 +1,4 @@
-# Vault One-Click Setup Script (PowerShell)
+﻿# Vault One-Click Setup Script (PowerShell)
 # Automatically checks, installs, and configures all system requirements:
 # 1. Python 3.10+ (auto-installs if missing via winget or official installer)
 # 2. Node.js 18+ & npm (auto-installs if missing via winget or official MSI)
@@ -8,11 +8,25 @@
 # 6. Frontend dependencies via npm install
 # 7. Production frontend bundle build via npm run build
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $ScriptDir
+$RepoRoot = Split-Path -Parent $ProjectRoot
 $BackendDir = Join-Path $ProjectRoot "backend"
 $FrontendDir = Join-Path $ProjectRoot "frontend"
+
+# Unblock scripts/executables (clears Mark-of-the-Web on fresh ZIP downloads)
+try {
+    Get-ChildItem -Path $RepoRoot -Recurse -Include *.ps1,*.bat,*.exe -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+} catch {}
+
+# Best-effort: allow user-level PowerShell scripts so start.ps1/stop.ps1 work directly
+try {
+    $curPolicy = Get-ExecutionPolicy -Scope CurrentUser -ErrorAction SilentlyContinue
+    if ($curPolicy -eq "Undefined" -or $curPolicy -eq "Restricted") {
+        Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction SilentlyContinue
+    }
+} catch {}
 
 function Write-Step {
     param([string]$Message)
@@ -130,7 +144,7 @@ function Install-Python {
     if ($winget) {
         Write-Info "Installing Python 3.12 via Windows Package Manager (winget)..."
         try {
-            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
+            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id Python.Python.3.12 --source winget --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -eq 0) {
                 $installed = $true
             } else {
@@ -245,7 +259,7 @@ function Install-Node {
     if ($winget) {
         Write-Info "Installing Node.js LTS via Windows Package Manager (winget)..."
         try {
-            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
+            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id OpenJS.NodeJS.LTS --source winget --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -eq 0) {
                 $installed = $true
             } else {
@@ -316,7 +330,13 @@ function Find-Git {
             if ($ver) { return @{ Path = $gitCmd.Source; Version = "$ver".Trim() } }
         } catch {}
     }
-    foreach ($p in @("$env:ProgramFiles\Git\cmd\git.exe", "${env:ProgramFiles(x86)}\Git\cmd\git.exe", "$env:LOCALAPPDATA\Programs\Git\cmd\git.exe")) {
+    foreach ($p in @(
+        "$env:ProgramFiles\Git\cmd\git.exe",
+        "$env:ProgramFiles\Git\bin\git.exe",
+        "${env:ProgramFiles(x86)}\Git\cmd\git.exe",
+        "$env:LOCALAPPDATA\Programs\Git\cmd\git.exe",
+        "$env:LOCALAPPDATA\Programs\Git\bin\git.exe"
+    )) {
         if (Test-Path $p) {
             $gitDir = Split-Path -Parent $p
             $env:Path = "$gitDir;$($env:Path)"
@@ -336,7 +356,7 @@ function Install-Git {
     if ($winget) {
         Write-Info "Installing Git via Windows Package Manager (winget)..."
         try {
-            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
+            $p = Start-Process -FilePath "winget.exe" -ArgumentList "install -e --id Git.Git --source winget --accept-package-agreements --accept-source-agreements --silent" -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -eq 0) { $installed = $true }
         } catch {
             Write-Warn "winget failed for Git, trying official installer..."
@@ -429,21 +449,34 @@ Write-Step "Upgrading pip and installing backend dependencies..."
 & $VenvPython -m pip install --upgrade pip --quiet
 $ReqFile = Join-Path $BackendDir "requirements.txt"
 & $VenvPython -m pip install -r $ReqFile --quiet
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to install backend Python dependencies (exit code $LASTEXITCODE)."
+}
 Write-Success "Backend Python dependencies installed successfully."
 
 Write-Step "Ensuring Headless Chromium is installed for PDF rendering..."
 & $VenvPython -m playwright install chromium
-Write-Success "Playwright Chromium headless browser ready."
+if ($LASTEXITCODE -ne 0) {
+    Write-Warn "Playwright Chromium install returned code $LASTEXITCODE (PDF export may be unavailable)."
+} else {
+    Write-Success "Playwright Chromium headless browser ready."
+}
 
 # Step 4: Frontend Dependencies & Production Build
 Write-Step "Installing Frontend dependencies..."
 Push-Location $FrontendDir
 try {
     & $NpmExe install
+    if ($LASTEXITCODE -ne 0) {
+        throw "npm install failed with exit code $LASTEXITCODE."
+    }
     Write-Success "Frontend dependencies installed successfully."
 
     Write-Step "Compiling production frontend bundle..."
     & $NpmExe run build
+    if ($LASTEXITCODE -ne 0) {
+        throw "npm run build failed with exit code $LASTEXITCODE."
+    }
     Write-Success "Frontend production assets compiled to frontend\dist."
 } finally {
     Pop-Location
@@ -460,9 +493,9 @@ $CscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $CscPath)) {
     $CscPath = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
 }
-$IconsDir = Join-Path $ProjectRoot "vault-app\assets\icons"
-$VaultLauncherCs = Join-Path $ProjectRoot "vault-app\launchers\VaultLauncher.cs"
-$VaultExe = Join-Path $ProjectRoot "vault.exe"
+$IconsDir = Join-Path $ProjectRoot "assets\icons"
+$VaultLauncherCs = Join-Path $ProjectRoot "launchers\VaultLauncher.cs"
+$VaultExe = Join-Path $RepoRoot "vault.exe"
 $VaultIco = Join-Path $IconsDir "vault.ico"
 
 if ((Test-Path $CscPath) -and (Test-Path $VaultLauncherCs)) {
@@ -473,19 +506,21 @@ if ((Test-Path $CscPath) -and (Test-Path $VaultLauncherCs)) {
     }
 }
 
-$SetupLauncherCs = Join-Path $ProjectRoot "vault-app\launchers\SetupLauncher.cs"
-$SetupExe = Join-Path $ProjectRoot "setup.exe"
+$SetupLauncherCs = Join-Path $ProjectRoot "launchers\SetupLauncher.cs"
+$SetupExe = Join-Path $RepoRoot "setup.exe"
 $SetupIco = Join-Path $IconsDir "setup.ico"
 if ((Test-Path $CscPath) -and (Test-Path $SetupLauncherCs)) {
-    $setupIconArg = if (Test-Path $SetupIco) { "/win32icon:`"$SetupIco`"" } else { "" }
-    & $CscPath /nologo /target:exe $setupIconArg /out:"$SetupExe" "$SetupLauncherCs"
-    if (Test-Path $SetupExe) {
-        Write-Success "Generated setup executable: setup.exe"
-    }
+    try {
+        $setupIconArg = if (Test-Path $SetupIco) { "/win32icon:`"$SetupIco`"" } else { "" }
+        & $CscPath /nologo /target:exe $setupIconArg /out:"$SetupExe" "$SetupLauncherCs" 2>$null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $SetupExe)) {
+            Write-Success "Generated setup executable: setup.exe"
+        }
+    } catch {}
 }
 
-$UpdateLauncherCs = Join-Path $ProjectRoot "vault-app\launchers\UpdateLauncher.cs"
-$UpdateExe = Join-Path $ProjectRoot "update.exe"
+$UpdateLauncherCs = Join-Path $ProjectRoot "launchers\UpdateLauncher.cs"
+$UpdateExe = Join-Path $RepoRoot "update.exe"
 $UpdateIco = Join-Path $IconsDir "update.ico"
 if ((Test-Path $CscPath) -and (Test-Path $UpdateLauncherCs)) {
     $updateIconArg = if (Test-Path $UpdateIco) { "/win32icon:`"$UpdateIco`"" } else { "" }
@@ -496,7 +531,7 @@ if ((Test-Path $CscPath) -and (Test-Path $UpdateLauncherCs)) {
 }
 
 # Hide internal session state file on Windows
-$SessionJson = Join-Path $ProjectRoot "vault_session.json"
+$SessionJson = Join-Path $RepoRoot "vault_session.json"
 if (Test-Path $SessionJson) {
     try { attrib +h "$SessionJson" } catch {}
 }
