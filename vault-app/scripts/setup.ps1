@@ -503,7 +503,7 @@ $SetupIco = Join-Path $IconsDir "setup.ico"
 if ((Test-Path $CscPath) -and (Test-Path $SetupLauncherCs)) {
     try {
         $setupIconArg = if (Test-Path $SetupIco) { "/win32icon:`"$SetupIco`"" } else { "" }
-        & $CscPath /nologo /target:exe $setupIconArg /out:"$SetupExe" "$SetupLauncherCs" 2>$null
+        & $CscPath /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll $setupIconArg /out:"$SetupExe" "$SetupLauncherCs" 2>$null
         if ($LASTEXITCODE -eq 0 -and (Test-Path $SetupExe)) {
             Write-Success "Generated setup executable: setup.exe"
         }

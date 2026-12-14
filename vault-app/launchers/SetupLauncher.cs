@@ -1,206 +1,462 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
-using System.Security.Principal;
+using System.Threading;
+using System.Windows.Forms;
 
 namespace Vault
 {
-    class SetupLauncher
+    public class SetupWizardForm : Form
     {
-        static void Main(string[] args)
+        private readonly string _rootDir;
+        private int _pageIndex = 0;
+
+        // Navigation
+        private Button _btnBack;
+        private Button _btnNext;
+        private Button _btnCancel;
+
+        // Page panels
+        private Panel _pageWelcome;
+        private Panel _pageOptions;
+        private Panel _pageProgress;
+        private Panel _pageFinish;
+
+        // Options
+        private CheckBox _chkDesktop;
+        private CheckBox _chkStartMenu;
+        private CheckBox _chkStartup;
+        private CheckBox _chkLaunchAfter;
+
+        // Progress
+        private ProgressBar _progressBar;
+        private TextBox _logBox;
+        private Label _statusLabel;
+        private Process _setupProcess;
+        private bool _setupSucceeded = false;
+
+        public SetupWizardForm(string rootDir)
         {
-            Console.Title = "Vault Setup & Environment Initializer";
-            string rootDir = AppDomain.CurrentDomain.BaseDirectory;
+            _rootDir = rootDir;
+            InitializeUi();
+            ShowPage(0);
+        }
 
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine(@"  ========================================================================");
-            Console.WriteLine(@"     ██╗   ██╗  █████╗  ██╗   ██╗ ██╗     ████████╗");
-            Console.WriteLine(@"     ██║   ██║ ██╔══██╗ ██║   ██║ ██║     ╚══██╔══╝");
-            Console.WriteLine(@"     ██║   ██║ ███████║ ██║   ██║ ██║        ██║   ");
-            Console.WriteLine(@"     ╚██╗ ██╔╝ ██╔══██║ ██║   ██║ ██║        ██║   ");
-            Console.WriteLine(@"      ╚████╔╝  ██║  ██║ ╚██████╔╝ ███████╗   ██║   ");
-            Console.WriteLine(@"       ╚═══╝   ╚═╝  ╚═╝  ╚═════╝  ╚══════╝   ╚═╝   ");
-            Console.WriteLine(@"        [ SETUP & ENVIRONMENT INITIALIZER - CLASSIC EDITION ]");
-            Console.WriteLine(@"  ========================================================================");
-            Console.ResetColor();
+        private void InitializeUi()
+        {
+            Text = "Vault Setup";
+            Size = new Size(560, 420);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = SystemColors.Control;
 
-            Console.WriteLine("\n [*] Root directory: " + rootDir);
-            Console.WriteLine(" [*] Initializing system checks, dependencies, and build pipelines...\n");
-
-            string psScript = Path.Combine(rootDir, @"vault-app\scripts\setup.ps1");
-            if (!File.Exists(psScript))
+            string icoPath = Path.Combine(_rootDir, @"vault-app\assets\icons\setup.ico");
+            if (File.Exists(icoPath))
             {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine(" [ERROR] Setup script missing: " + psScript);
-                Console.ResetColor();
-                Console.WriteLine("\n Press any key to exit...");
-                Console.ReadKey();
-                return;
+                try { Icon = new Icon(icoPath); } catch { }
             }
 
-            // Run setup.ps1
-            ProcessStartInfo psi = new ProcessStartInfo
+            // Bottom navigation bar
+            Panel navPanel = new Panel
             {
-                FileName = "powershell.exe",
-                Arguments = string.Format("-NoProfile -ExecutionPolicy Bypass -File \"{0}\"", psScript),
-                WorkingDirectory = rootDir,
-                UseShellExecute = false
+                Dock = DockStyle.Bottom,
+                Height = 52,
+                BackColor = SystemColors.Control
+            };
+            Label divider = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 1,
+                BorderStyle = BorderStyle.Fixed3D
+            };
+            navPanel.Controls.Add(divider);
+
+            _btnCancel = new Button { Text = "Cancel", Size = new Size(85, 28), Location = new Point(450, 12) };
+            _btnNext = new Button { Text = "Next >", Size = new Size(85, 28), Location = new Point(358, 12) };
+            _btnBack = new Button { Text = "< Back", Size = new Size(85, 28), Location = new Point(268, 12) };
+
+            _btnBack.Click += (s, e) => ShowPage(_pageIndex - 1);
+            _btnNext.Click += OnNextClicked;
+            _btnCancel.Click += OnCancelClicked;
+
+            navPanel.Controls.AddRange(new Control[] { _btnBack, _btnNext, _btnCancel });
+            Controls.Add(navPanel);
+
+            BuildWelcomePage();
+            BuildOptionsPage();
+            BuildProgressPage();
+            BuildFinishPage();
+        }
+
+        private void BuildWelcomePage()
+        {
+            _pageWelcome = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+
+            Panel sidebar = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 160,
+                BackColor = Color.FromArgb(24, 32, 48)
+            };
+            Label brand = new Label
+            {
+                Text = "VAULT\nPKM",
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 18, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Dock = DockStyle.Fill
+            };
+            sidebar.Controls.Add(brand);
+
+            Label title = new Label
+            {
+                Text = "Welcome to Vault Setup",
+                Font = new Font("Segoe UI", 14, FontStyle.Bold),
+                Location = new Point(182, 28),
+                Size = new Size(340, 32)
+            };
+            Label desc = new Label
+            {
+                Text = "This wizard will install Vault and configure your local environment:\n\n" +
+                       "  • Python 3.10+ & isolated virtual environment\n" +
+                       "  • Node.js 18+ & production frontend bundle\n" +
+                       "  • Local-first Markdown & SQLite workspace\n" +
+                       "  • Desktop & Start Menu shortcuts\n\n" +
+                       "Click Next to choose installation options.",
+                Font = new Font("Segoe UI", 9.5f),
+                Location = new Point(182, 74),
+                Size = new Size(345, 220)
             };
 
-            int exitCode = -1;
-            try
-            {
-                using (Process proc = Process.Start(psi))
-                {
-                    proc.WaitForExit();
-                    exitCode = proc.ExitCode;
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("\n [ERROR] Failed to execute setup: " + ex.Message);
-                Console.ResetColor();
-            }
+            _pageWelcome.Controls.AddRange(new Control[] { title, desc, sidebar });
+            Controls.Add(_pageWelcome);
+        }
 
-            if (exitCode != 0)
+        private void BuildOptionsPage()
+        {
+            _pageOptions = new Panel { Dock = DockStyle.Fill, BackColor = SystemColors.Control };
+
+            Panel header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Color.White };
+            Label hTitle = new Label
             {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("\n ========================================================================");
-                Console.WriteLine(" [!] Vault setup failed or was interrupted (Exit Code: " + exitCode + ").");
-                Console.WriteLine(" ========================================================================");
-                Console.ResetColor();
-                Console.WriteLine("\n Press any key to exit...");
-                Console.ReadKey();
+                Text = "Select Additional Tasks",
+                Font = new Font("Segoe UI", 11, FontStyle.Bold),
+                Location = new Point(20, 10),
+                Size = new Size(400, 22)
+            };
+            Label hSub = new Label
+            {
+                Text = "Choose which shortcuts and startup options you want to create.",
+                Font = new Font("Segoe UI", 9f),
+                Location = new Point(20, 34),
+                Size = new Size(460, 20)
+            };
+            header.Controls.AddRange(new Control[] { hTitle, hSub });
+
+            _chkDesktop = new CheckBox
+            {
+                Text = "Create a Desktop shortcut (Vault)",
+                Checked = true,
+                Location = new Point(32, 92),
+                Size = new Size(440, 24),
+                Font = new Font("Segoe UI", 9.5f)
+            };
+            _chkStartMenu = new CheckBox
+            {
+                Text = "Create a Start Menu shortcut",
+                Checked = true,
+                Location = new Point(32, 126),
+                Size = new Size(440, 24),
+                Font = new Font("Segoe UI", 9.5f)
+            };
+            _chkStartup = new CheckBox
+            {
+                Text = "Launch Vault automatically when Windows starts",
+                Checked = false,
+                Location = new Point(32, 160),
+                Size = new Size(440, 24),
+                Font = new Font("Segoe UI", 9.5f)
+            };
+            _chkLaunchAfter = new CheckBox
+            {
+                Text = "Launch Vault after installation completes",
+                Checked = true,
+                Location = new Point(32, 206),
+                Size = new Size(440, 24),
+                Font = new Font("Segoe UI", 9.5f)
+            };
+
+            _pageOptions.Controls.AddRange(new Control[] { header, _chkDesktop, _chkStartMenu, _chkStartup, _chkLaunchAfter });
+            Controls.Add(_pageOptions);
+        }
+
+        private void BuildProgressPage()
+        {
+            _pageProgress = new Panel { Dock = DockStyle.Fill, BackColor = SystemColors.Control };
+
+            Panel header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Color.White };
+            Label hTitle = new Label
+            {
+                Text = "Installing Vault",
+                Font = new Font("Segoe UI", 11, FontStyle.Bold),
+                Location = new Point(20, 10),
+                Size = new Size(400, 22)
+            };
+            _statusLabel = new Label
+            {
+                Text = "Preparing environment and installing dependencies...",
+                Font = new Font("Segoe UI", 9f),
+                Location = new Point(20, 34),
+                Size = new Size(480, 20)
+            };
+            header.Controls.AddRange(new Control[] { hTitle, _statusLabel });
+
+            _progressBar = new ProgressBar
+            {
+                Location = new Point(20, 82),
+                Size = new Size(504, 22),
+                Style = ProgressBarStyle.Marquee
+            };
+            _logBox = new TextBox
+            {
+                Location = new Point(20, 114),
+                Size = new Size(504, 200),
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                Font = new Font("Consolas", 8.5f),
+                BackColor = Color.FromArgb(18, 22, 28),
+                ForeColor = Color.FromArgb(220, 230, 240)
+            };
+
+            _pageProgress.Controls.AddRange(new Control[] { header, _progressBar, _logBox });
+            Controls.Add(_pageProgress);
+        }
+
+        private void BuildFinishPage()
+        {
+            _pageFinish = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+
+            Label title = new Label
+            {
+                Text = "Vault Setup Completed",
+                Font = new Font("Segoe UI", 14, FontStyle.Bold),
+                Location = new Point(30, 40),
+                Size = new Size(460, 32)
+            };
+            Label desc = new Label
+            {
+                Text = "Vault has been installed and configured on your computer.\n\n" +
+                       "You can launch Vault anytime using vault.exe or the shortcuts you selected.\n\n" +
+                       "Click Finish to exit Setup.",
+                Font = new Font("Segoe UI", 9.5f),
+                Location = new Point(30, 88),
+                Size = new Size(470, 160)
+            };
+
+            _pageFinish.Controls.AddRange(new Control[] { title, desc });
+            Controls.Add(_pageFinish);
+        }
+
+        private void ShowPage(int idx)
+        {
+            _pageIndex = idx;
+            _pageWelcome.Visible = idx == 0;
+            _pageOptions.Visible = idx == 1;
+            _pageProgress.Visible = idx == 2;
+            _pageFinish.Visible = idx == 3;
+
+            _btnBack.Enabled = idx == 1;
+            _btnNext.Enabled = idx != 2;
+            _btnCancel.Enabled = idx != 3;
+
+            if (idx == 0) _btnNext.Text = "Next >";
+            else if (idx == 1) _btnNext.Text = "Install >";
+            else if (idx == 3) _btnNext.Text = "Finish";
+        }
+
+        private void OnNextClicked(object sender, EventArgs e)
+        {
+            if (_pageIndex == 0)
+            {
+                ShowPage(1);
+            }
+            else if (_pageIndex == 1)
+            {
+                ShowPage(2);
+                StartInstallation();
+            }
+            else if (_pageIndex == 3)
+            {
+                if (_setupSucceeded && _chkLaunchAfter.Checked)
+                {
+                    string vaultExe = Path.Combine(_rootDir, "vault.exe");
+                    if (File.Exists(vaultExe))
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = vaultExe,
+                            WorkingDirectory = _rootDir,
+                            UseShellExecute = true
+                        });
+                    }
+                }
+                Close();
+            }
+        }
+
+        private void OnCancelClicked(object sender, EventArgs e)
+        {
+            if (_setupProcess != null && !_setupProcess.HasExited)
+            {
+                try { _setupProcess.Kill(); } catch { }
+            }
+            Close();
+        }
+
+        private void AppendLog(string line)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(AppendLog), line);
+                return;
+            }
+            _logBox.AppendText(line + Environment.NewLine);
+        }
+
+        private void StartInstallation()
+        {
+            string psScript = Path.Combine(_rootDir, @"vault-app\scripts\setup.ps1");
+            if (!File.Exists(psScript))
+            {
+                AppendLog("[ERROR] Setup script missing: " + psScript);
+                _progressBar.Style = ProgressBarStyle.Blocks;
+                _statusLabel.Text = "Setup failed: setup.ps1 not found.";
                 return;
             }
 
-            // Setup succeeded: Generate vault.exe for the user
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n [*] Generating Vault launcher executable (vault.exe)...");
-            Console.ResetColor();
-
-            bool launcherCreated = CompileVaultLauncher(rootDir);
-
-            // Establish cross-links for notes and attachments
-            EnsureAttachmentLinks(rootDir);
-
-            Console.ForegroundColor = ConsoleColor.Green;
-            Console.WriteLine("\n ========================================================================");
-            Console.WriteLine(" [SUCCESS] Vault setup completed successfully!");
-            if (launcherCreated)
+            Thread worker = new Thread(() =>
             {
-                Console.WriteLine(" [OK] Created launcher executable: vault.exe");
-            }
-            Console.WriteLine(" ========================================================================");
-            Console.ResetColor();
-
-            Console.WriteLine("\n You can now launch Vault at any time by double-clicking 'vault.exe'.");
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.Write("\n Press [ENTER] to launch Vault now, or any other key to exit: ");
-            Console.ResetColor();
-
-            ConsoleKey key = ReadKeySafe();
-            if (key == ConsoleKey.Enter)
-            {
-                string vaultExe = Path.Combine(rootDir, "vault.exe");
-                if (File.Exists(vaultExe))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = vaultExe,
-                        WorkingDirectory = rootDir,
-                        UseShellExecute = true
-                    });
-                }
-            }
-        }
-
-        static ConsoleKey ReadKeySafe()
-        {
-            try
-            {
-                return Console.ReadKey().Key;
-            }
-            catch
-            {
-                string line = Console.ReadLine();
-                if (line != null && line.Length == 0) return ConsoleKey.Enter;
-                return ConsoleKey.Escape;
-            }
-        }
-
-        static bool CompileVaultLauncher(string rootDir)
-        {
-            string cscPath = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
-            if (!File.Exists(cscPath))
-            {
-                cscPath = @"C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe";
-            }
-
-            string sourceFile = Path.Combine(rootDir, @"vault-app\launchers\VaultLauncher.cs");
-            string targetExe = Path.Combine(rootDir, "vault.exe");
-            string iconFile = Path.Combine(rootDir, @"vault-app\assets\icons\vault.ico");
-            if (!File.Exists(iconFile))
-            {
-                iconFile = Path.Combine(rootDir, "vault.ico");
-            }
-
-            if (!File.Exists(sourceFile))
-            {
-                Console.WriteLine(" [WARN] VaultLauncher.cs not found, cannot build vault.exe.");
-                return false;
-            }
-
-            string iconArg = File.Exists(iconFile) ? string.Format("/win32icon:\"{0}\"", iconFile) : "";
-            string args = string.Format("/nologo /target:winexe {0} /out:\"{1}\" \"{2}\"", iconArg, targetExe, sourceFile);
-
-            try
-            {
-                ProcessStartInfo psi = new ProcessStartInfo
-                {
-                    FileName = cscPath,
-                    Arguments = args,
-                    WorkingDirectory = rootDir,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-
-                using (Process proc = Process.Start(psi))
-                {
-                    proc.WaitForExit();
-                    return proc.ExitCode == 0 && File.Exists(targetExe);
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(" [WARN] Compiler execution failed: " + ex.Message);
-                return false;
-            }
-        }
-
-        static void EnsureAttachmentLinks(string rootDir)
-        {
-            try
-            {
-                string nodesAtt = Path.Combine(rootDir, @"nodes\attachments");
-                string targetAtt = Path.Combine(rootDir, @"attachments\images");
-                if (Directory.Exists(targetAtt) && !Directory.Exists(nodesAtt))
+                int exitCode = -1;
+                try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo
                     {
-                        FileName = "cmd.exe",
-                        Arguments = string.Format("/c mklink /J \"{0}\" \"{1}\"", nodesAtt, targetAtt),
-                        CreateNoWindow = true,
-                        UseShellExecute = false
+                        FileName = "powershell.exe",
+                        Arguments = string.Format("-NoProfile -ExecutionPolicy Bypass -File \"{0}\"", psScript),
+                        WorkingDirectory = _rootDir,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
                     };
-                    Process proc = Process.Start(psi);
-                    if (proc != null) proc.WaitForExit();
+                    _setupProcess = new Process { StartInfo = psi };
+                    _setupProcess.OutputDataReceived += (s, ev) => { if (ev.Data != null) AppendLog(ev.Data); };
+                    _setupProcess.ErrorDataReceived += (s, ev) => { if (ev.Data != null) AppendLog(ev.Data); };
+                    _setupProcess.Start();
+                    _setupProcess.BeginOutputReadLine();
+                    _setupProcess.BeginErrorReadLine();
+                    _setupProcess.WaitForExit();
+                    exitCode = _setupProcess.ExitCode;
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[ERROR] " + ex.Message);
+                }
+
+                if (exitCode == 0)
+                {
+                    AppendLog("[*] Creating selected shortcuts...");
+                    CreateSelectedShortcuts();
+                    _setupSucceeded = true;
+                    BeginInvoke(new Action(() =>
+                    {
+                        _progressBar.Style = ProgressBarStyle.Blocks;
+                        _progressBar.Value = 100;
+                        ShowPage(3);
+                    }));
+                }
+                else
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _progressBar.Style = ProgressBarStyle.Blocks;
+                        _statusLabel.Text = "Installation failed (Exit Code: " + exitCode + ").";
+                        _btnCancel.Enabled = true;
+                    }));
+                }
+            })
+            { IsBackground = true };
+            worker.Start();
+        }
+
+        private void CreateSelectedShortcuts()
+        {
+            string vaultExe = Path.Combine(_rootDir, "vault.exe");
+            string target = File.Exists(vaultExe) ? vaultExe : Path.Combine(_rootDir, @"install\windows\start.bat");
+            string iconPath = Path.Combine(_rootDir, @"vault-app\assets\icons\vault.ico");
+
+            if (_chkDesktop.Checked)
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                CreateShortcut(Path.Combine(desktop, "Vault.lnk"), target, iconPath);
+            }
+            if (_chkStartMenu.Checked)
+            {
+                string startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Vault");
+                Directory.CreateDirectory(startMenu);
+                CreateShortcut(Path.Combine(startMenu, "Vault.lnk"), target, iconPath);
+            }
+            if (_chkStartup.Checked)
+            {
+                string startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+                CreateShortcut(Path.Combine(startup, "Vault.lnk"), target, iconPath);
+            }
+        }
+
+        private void CreateShortcut(string lnkPath, string targetPath, string iconPath)
+        {
+            try
+            {
+                string psCmd = string.Format(
+                    "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{0}'); $s.TargetPath = '{1}'; $s.WorkingDirectory = '{2}'; {3} $s.Save()",
+                    lnkPath.Replace("'", "''"),
+                    targetPath.Replace("'", "''"),
+                    _rootDir.Replace("'", "''"),
+                    File.Exists(iconPath) ? string.Format("$s.IconLocation = '{0}';", iconPath.Replace("'", "''")) : ""
+                );
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + psCmd + "\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    p.WaitForExit(5000);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppendLog("[WARN] Could not create shortcut " + lnkPath + ": " + ex.Message);
+            }
+        }
+    }
+
+    class SetupLauncher
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            string rootDir = AppDomain.CurrentDomain.BaseDirectory;
+            Application.Run(new SetupWizardForm(rootDir));
         }
     }
 }
