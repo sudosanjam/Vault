@@ -336,7 +336,7 @@ function Find-Git {
 
 function Install-Git {
     Write-Warn "Git was not found on this system (required for updates and cloning)."
-    Write-Info "Note: A Windows UAC permission prompt may appear — please click 'Yes' to allow installation."
+    Write-Info "Note: A Windows UAC permission prompt may appear - please click 'Yes' to allow installation."
 
     $installed = $false
     $winget = Get-Command "winget.exe" -ErrorAction SilentlyContinue
