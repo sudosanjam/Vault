@@ -68,10 +68,7 @@ class AttachmentManager:
         
         rel_path = f"attachments/{subfolder}/{target_filename}"
         abs_path = self.vault.root_path / rel_path
-        abs_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        with open(abs_path, "wb") as f:
-            f.write(file_bytes)
+        self.vault.atomic_write_bytes(abs_path, file_bytes)
             
         mime_type, _ = mimetypes.guess_type(orig_clean)
         if not mime_type:
@@ -88,11 +85,13 @@ class AttachmentManager:
         }
 
     def get_all_attachment_files(self) -> List[Path]:
-        """List all attachment files currently in the vault attachments directory."""
+        """List all attachment files currently in the vault attachments directory (skipping symlinks)."""
         results = []
         if self.vault.attachments_dir.exists():
             for p in self.vault.attachments_dir.rglob("*"):
-                if p.is_file():
+                if p.is_symlink():
+                    continue
+                if p.is_file() and self.vault.is_safe_path(p, base_dir=self.vault.attachments_dir):
                     results.append(p)
         return results
 
@@ -118,11 +117,20 @@ class AttachmentManager:
         return orphans
 
     def cleanup_orphans(self, orphaned_rel_paths: List[str]) -> List[str]:
-        """Delete specified orphaned attachment files safely."""
+        """Delete specified orphaned attachment files safely (strictly inside attachments_dir)."""
         deleted = []
         for rel in orphaned_rel_paths:
-            p = (self.vault.root_path / rel).resolve()
-            if self.vault.is_safe_path(p) and p.exists() and p.is_file():
-                p.unlink()
+            clean_rel = rel.replace("\\", "/").lstrip("/")
+            if clean_rel.startswith("attachments/"):
+                clean_rel = clean_rel[len("attachments/"):]
+            candidate = self.vault.attachments_dir / clean_rel
+            # Re-check containment and symlink status immediately before unlink (TOCTOU guard)
+            if (
+                self.vault.is_safe_path(candidate, base_dir=self.vault.attachments_dir)
+                and not candidate.is_symlink()
+                and candidate.exists()
+                and candidate.is_file()
+            ):
+                candidate.unlink()
                 deleted.append(rel)
         return deleted

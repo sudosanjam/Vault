@@ -13,10 +13,10 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     
     # Server network settings
-    # Binding to 0.0.0.0 allows both loopback (127.0.0.1) and LAN (e.g. 192.168.1.x)
-    HOST: str = "0.0.0.0"
+    # Default to loopback-only (127.0.0.1) and LAN disabled for safe local-first operation.
+    HOST: str = "127.0.0.1"
     PORT: int = 8000
-    ALLOW_LAN: bool = True
+    ALLOW_LAN: bool = False
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",

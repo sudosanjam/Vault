@@ -186,7 +186,7 @@ def pull(base_url: str, out_dir: Path, verbose: bool = True) -> bool:
         remote_hash = note.get("file_hash", "")
         filename    = note.get("filename", f"{note_id}.md")
         local_path  = nodes_dir / filename
-        if md5_file(local_path) == remote_hash:
+        if sha256_file(local_path) == remote_hash:
             skipped += 1
             continue
         raw = fetch_raw(base_url, f"/api/v1/sync/notes/{note_id}/raw")
@@ -201,7 +201,7 @@ def pull(base_url: str, out_dir: Path, verbose: bool = True) -> bool:
         remote_hash = att.get("file_hash", "")
         filename    = att["name"]
         local_path  = images_dir / filename
-        if md5_file(local_path) == remote_hash:
+        if sha256_file(local_path) == remote_hash:
             skipped += 1
             continue
         raw = fetch_raw(base_url, f"/api/v1/attachments/file/{rel}")
@@ -246,7 +246,7 @@ def push(base_url: str, local_dir: Path, verbose: bool = True) -> bool:
     if nodes_dir.exists():
         for md_file in sorted(nodes_dir.glob("*.md")):
             note_id    = md_file.stem
-            local_hash = md5_file(md_file)
+            local_hash = sha256_file(md_file)
             if remote_note_hashes.get(note_id) == local_hash:
                 skipped += 1
                 continue
@@ -268,7 +268,7 @@ def push(base_url: str, local_dir: Path, verbose: bool = True) -> bool:
         for img_file in sorted(images_dir.iterdir()):
             if not img_file.is_file() or img_file.name.startswith("."):
                 continue
-            local_hash = md5_file(img_file)
+            local_hash = sha256_file(img_file)
             if remote_img_hashes.get(img_file.name) == local_hash:
                 skipped += 1
                 continue

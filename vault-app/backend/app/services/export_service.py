@@ -280,6 +280,13 @@ class ExportService:
                     if abs_path.exists():
                         content = self.vault.read_file(abs_path)
                         meta, body = parse_note_content(content, r["id"], r["title"])
+                        stripped_body = (body or "").strip()
+                        if (
+                            meta.custom_properties.get("is_locked") is True
+                            or stripped_body.startswith("<!-- VAULT_ENCRYPTED_v1:")
+                            or stripped_body.startswith("<!-- VAULT_ENCRYPTED_v2:")
+                        ):
+                            body = "[Encrypted Note — Locked. Unlock and remove password protection before exporting.]"
                         notes_data.append(
                             {
                                 "id": r["id"],
@@ -412,19 +419,19 @@ class ExportService:
             decoded = decoded.lstrip("/")
 
         candidates = [
-            self.vault.root_path / decoded,
             self.vault.attachments_dir / decoded,
             self.vault.attachments_dir / "images" / decoded,
             self.vault.attachments_dir / "images" / Path(decoded).name,
             self.vault.attachments_dir / Path(decoded).name,
-            self.vault.root_path / "attachments" / decoded,
-            self.vault.root_path / "attachments" / "images" / Path(decoded).name,
         ]
+        MAX_EMBED_BYTES = 10 * 1024 * 1024
 
         for p in candidates:
             try:
+                if not self.vault.is_safe_path(p, base_dir=self.vault.attachments_dir):
+                    continue
                 resolved = p.resolve()
-                if resolved.exists() and resolved.is_file():
+                if resolved.exists() and resolved.is_file() and resolved.stat().st_size <= MAX_EMBED_BYTES:
                     mime, _ = mimetypes.guess_type(str(resolved))
                     mime = mime or "image/png"
                     img_b64 = base64.b64encode(resolved.read_bytes()).decode("utf-8")
@@ -451,7 +458,7 @@ class ExportService:
                 n["body"], scoped_ids, req.external_link_policy
             )
 
-        template = Template(PDF_HTML_TEMPLATE)
+        template = Template(PDF_HTML_TEMPLATE, autoescape=True)
         full_html = template.render(
             title=doc_title,
             author=req.author,
@@ -502,7 +509,7 @@ class ExportService:
                 n["body"], scoped_ids, req.external_link_policy
             )
 
-        template = Template(PDF_HTML_TEMPLATE)
+        template = Template(PDF_HTML_TEMPLATE, autoescape=True)
         full_html = template.render(
             title=doc_title,
             author=req.author,

@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, ShieldAlert } from 'lucide-react';
 import { useVault } from '../../state/VaultContext';
-import { decryptNoteContent, hashPassword } from '../../utils/crypto';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 
 export const LockedNoteView: React.FC = () => {
-  const { activeNote, unlockNoteInSession } = useVault();
+  const { activeNote, unlockLockedNote } = useVault();
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,25 +23,9 @@ export const LockedNoteView: React.FC = () => {
     setIsVerifying(true);
     setError(null);
 
-    const salt = activeNote.metadata.custom_properties?.lock_salt;
-    const expectedHash = activeNote.metadata.custom_properties?.lock_hash;
-
     try {
-      if (!salt) {
-        throw new Error('Missing encryption salt.');
-      }
-
-      // Fast check with salt hash if present
-      if (expectedHash) {
-        const computedHash = await hashPassword(password, salt);
-        if (computedHash !== expectedHash) {
-          throw new Error('Incorrect password.');
-        }
-      }
-
-      // Decrypt the note content
-      const decrypted = await decryptNoteContent(activeNote.content, password, salt);
-      unlockNoteInSession(activeNote.metadata.id, password, decrypted);
+      await unlockLockedNote(activeNote.metadata.id, password);
+      setPassword('');
     } catch (err: any) {
       setError(err.message || 'Incorrect password.');
     } finally {

@@ -1,6 +1,21 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { encryptNoteContent, decryptNoteContent, generateSalt, hashPassword } from '../utils/crypto';
+import {
+  decryptNoteEnvelope,
+  decryptWithSessionKey,
+  encryptNoteContent,
+  encryptWithSessionKey,
+  generateSalt,
+  isEncryptedContent,
+  isLegacyV1Encrypted,
+  migrateV1ToV2,
+} from '../utils/crypto';
+
+export interface UnlockedNoteSession {
+  key: CryptoKey;
+  saltHex: string;
+  iterations: number;
+}
 import type {
   ActiveView,
   BacklinkItem,
@@ -72,10 +87,13 @@ export interface VaultContextType {
   // Security / Note Locking
   isNoteLocked: (note: Note | null) => boolean;
   isNoteUnlockedInSession: (noteId: string) => boolean;
-  unlockNoteInSession: (noteId: string, password: string, decryptedContent: string) => void;
+  unlockLockedNote: (noteId: string, password: string) => Promise<void>;
   lockNoteWithPassword: (noteId: string, password: string) => Promise<void>;
   removeNotePassword: (noteId: string) => Promise<void>;
   relockNoteInSession: (noteId: string) => Promise<void>;
+  relockAllNotes: () => Promise<void>;
+  autoRelockMinutes: number;
+  setAutoRelockMinutes: (minutes: number) => void;
 
   // Actions
   selectNode: (id: string | null) => Promise<void>;
@@ -149,35 +167,110 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [noteLockModalOpen, setNoteLockModalOpen] = useState(false);
 
-  // In-session unlocked passwords: noteId -> password
-  const [unlockedPasswords, setUnlockedPasswords] = useState<Record<string, string>>({});
-  const unlockedPasswordsRef = useRef<Record<string, string>>({});
-  unlockedPasswordsRef.current = unlockedPasswords;
+  // In-session unlocked non-extractable CryptoKey sessions: noteId -> { key, saltHex, iterations }
+  // Raw passwords are NEVER stored in React state, refs, or browser storage.
+  const [unlockedSessions, setUnlockedSessions] = useState<Record<string, UnlockedNoteSession>>({});
+  const unlockedSessionsRef = useRef<Record<string, UnlockedNoteSession>>({});
+  unlockedSessionsRef.current = unlockedSessions;
+
+  const [autoRelockMinutes, setAutoRelockMinutesState] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('vault_auto_relock_minutes');
+      if (saved !== null) {
+        const parsed = parseInt(saved, 10);
+        if (!Number.isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {}
+    return 15;
+  });
+
+  const setAutoRelockMinutes = (minutes: number) => {
+    const safe = Math.max(0, Math.min(240, Math.round(minutes)));
+    setAutoRelockMinutesState(safe);
+    try {
+      localStorage.setItem('vault_auto_relock_minutes', String(safe));
+    } catch {}
+  };
 
   // Debounced autosave timer
   const autosaveTimerRef = useRef<any>(null);
   const pendingContentRef = useRef<string | null>(null);
 
   const isNoteLocked = (note: Note | null): boolean => {
-    return note?.metadata.custom_properties?.is_locked === true;
+    if (!note) return false;
+    return note.metadata.custom_properties?.is_locked === true || isEncryptedContent(note.content);
   };
 
   const isNoteUnlockedInSession = (noteId: string): boolean => {
-    return Boolean(unlockedPasswords[noteId]);
+    return Boolean(unlockedSessions[noteId]);
   };
 
-  const unlockNoteInSession = (noteId: string, password: string, decryptedContent: string) => {
-    setUnlockedPasswords(prev => ({ ...prev, [noteId]: password }));
-    if (activeNote && activeNote.metadata.id === noteId) {
-      setActiveNote(prev => (prev ? { ...prev, content: decryptedContent } : null));
+  const unlockLockedNote = async (noteId: string, password: string) => {
+    const targetNote =
+      activeNote && activeNote.metadata.id === noteId
+        ? activeNote
+        : await api.getNote(noteId);
+
+    const legacySalt = targetNote.metadata.custom_properties?.lock_salt;
+    const rawPayload = targetNote.content;
+
+    if (isLegacyV1Encrypted(rawPayload)) {
+      if (!legacySalt) {
+        throw new Error('Legacy v1 note is missing lock_salt metadata.');
+      }
+      // Safe controlled migration: decrypt v1 -> encrypt v2 -> verify -> persist
+      const migrated = await migrateV1ToV2(rawPayload, password, legacySalt, noteId);
+      const updatedProps = { ...(targetNote.metadata.custom_properties || {}) };
+      updatedProps.is_locked = true;
+      updatedProps.lock_version = 2;
+      delete updatedProps.lock_salt;
+      delete updatedProps.lock_hash;
+
+      try {
+        const persisted = await api.updateNote(noteId, {
+          content: migrated.v2Encrypted,
+          custom_properties: updatedProps,
+          expected_hash: targetNote.metadata.content_hash,
+        });
+        setUnlockedSessions(prev => ({
+          ...prev,
+          [noteId]: { key: migrated.key, saltHex: migrated.saltHex, iterations: migrated.iterations },
+        }));
+        setActiveNote({ ...persisted, content: migrated.plaintext });
+        return;
+      } catch (persistErr) {
+        // Fallback: keep decrypted session in memory without overwriting v1 on disk
+        console.warn('v1->v2 persistence deferred due to save error:', persistErr);
+        const v1Dec = await decryptNoteEnvelope(rawPayload, password, legacySalt, noteId);
+        setUnlockedSessions(prev => ({
+          ...prev,
+          [noteId]: { key: v1Dec.key, saltHex: v1Dec.saltHex, iterations: v1Dec.iterations },
+        }));
+        setActiveNote({ ...targetNote, content: v1Dec.plaintext });
+        return;
+      }
     }
+
+    const dec = await decryptNoteEnvelope(rawPayload, password, legacySalt, noteId);
+    setUnlockedSessions(prev => ({
+      ...prev,
+      [noteId]: { key: dec.key, saltHex: dec.saltHex, iterations: dec.iterations },
+    }));
+    setActiveNote({ ...targetNote, content: dec.plaintext });
+    setSaveStatus('saved');
+    setSaveError(null);
   };
 
   const relockNoteInSession = async (noteId: string) => {
-    if (pendingContentRef.current !== null && activeNote?.metadata.id === noteId) {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    if (pendingContentRef.current !== null && activeNote?.metadata.id === noteId && unlockedSessionsRef.current[noteId]) {
       await saveCurrentNote();
     }
-    setUnlockedPasswords(prev => {
+    pendingContentRef.current = null;
+    setUnlockedSessions(prev => {
       const copy = { ...prev };
       delete copy[noteId];
       return copy;
@@ -187,20 +280,47 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const relockAllNotes = async () => {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    if (pendingContentRef.current !== null && activeNote && unlockedSessionsRef.current[activeNote.metadata.id]) {
+      await saveCurrentNote();
+    }
+    pendingContentRef.current = null;
+    const hadUnlocked = Object.keys(unlockedSessionsRef.current).length > 0;
+    setUnlockedSessions({});
+    unlockedSessionsRef.current = {};
+    if (hadUnlocked && activeNote && isNoteLocked(activeNote)) {
+      await loadNoteDetails(activeNote.metadata.id);
+    }
+  };
+
   const lockNoteWithPassword = async (noteId: string, password: string) => {
     if (!activeNote || activeNote.metadata.id !== noteId) return;
     const currentPlaintext = pendingContentRef.current ?? activeNote.content;
 
     const salt = generateSalt();
-    const hash = await hashPassword(password, salt);
-    const encrypted = await encryptNoteContent(currentPlaintext, password, salt);
+    const { encrypted, key, iterations } = await encryptNoteContent(
+      currentPlaintext,
+      password,
+      salt,
+      noteId
+    );
+    // Verify round-trip before persisting
+    const verified = await decryptWithSessionKey(encrypted, key, noteId);
+    if (verified !== currentPlaintext) {
+      throw new Error('Encryption verification failed; note was not modified.');
+    }
 
-    const updatedProps = {
+    const updatedProps: Record<string, any> = {
       ...(activeNote.metadata.custom_properties || {}),
       is_locked: true,
-      lock_salt: salt,
-      lock_hash: hash,
+      lock_version: 2,
     };
+    delete updatedProps.lock_salt;
+    delete updatedProps.lock_hash;
 
     setSaveStatus('saving');
     try {
@@ -210,13 +330,19 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         expected_hash: activeNote.metadata.content_hash,
       });
 
-      // Keep plaintext in activeNote so user can continue seamlessly
+      // Only mark unlocked/protected after encrypted payload is persisted
+      setUnlockedSessions(prev => ({
+        ...prev,
+        [noteId]: { key, saltHex: salt, iterations },
+      }));
       setActiveNote({
         ...updated,
         content: currentPlaintext,
       });
       pendingContentRef.current = null;
-      setUnlockedPasswords(prev => ({ ...prev, [noteId]: password }));
+      try {
+        sessionStorage.removeItem(`vault_draft_${activeNote.metadata.id}`);
+      } catch {}
       setSaveStatus('saved');
       setLastSavedTime(new Date());
       await refreshTreeAndSummaries();
@@ -229,12 +355,16 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const removeNotePassword = async (noteId: string) => {
     if (!activeNote || activeNote.metadata.id !== noteId) return;
+    if (!unlockedSessionsRef.current[noteId]) {
+      throw new Error('Unlock the note before removing password protection.');
+    }
     const currentPlaintext = pendingContentRef.current ?? activeNote.content;
 
     const updatedProps = {
       ...(activeNote.metadata.custom_properties || {}),
     };
     delete updatedProps.is_locked;
+    delete updatedProps.lock_version;
     delete updatedProps.lock_salt;
     delete updatedProps.lock_hash;
 
@@ -248,7 +378,7 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       setActiveNote(updated);
       pendingContentRef.current = null;
-      setUnlockedPasswords(prev => {
+      setUnlockedSessions(prev => {
         const copy = { ...prev };
         delete copy[noteId];
         return copy;
@@ -313,15 +443,19 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ]);
 
       let content = note.content;
-      const isLocked = note.metadata.custom_properties?.is_locked === true;
-      const sessionPass = unlockedPasswordsRef.current[id];
-      const salt = note.metadata.custom_properties?.lock_salt;
+      const isLocked = note.metadata.custom_properties?.is_locked === true || isEncryptedContent(note.content);
+      const session = unlockedSessionsRef.current[id];
 
-      if (isLocked && sessionPass && salt) {
+      if (isLocked && session) {
         try {
-          content = await decryptNoteContent(note.content, sessionPass, salt);
+          content = await decryptWithSessionKey(note.content, session.key, id);
         } catch {
-          // Password not matching or failed decrypt
+          // Session key doesn't match or payload changed; drop stale session
+          setUnlockedSessions(prev => {
+            const copy = { ...prev };
+            delete copy[id];
+            return copy;
+          });
         }
       }
 
@@ -361,10 +495,18 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const prepareVaultSwitch = async () => {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     if (pendingContentRef.current !== null && activeNote && selectedNodeId) {
-      await saveCurrentNote();
+      if (!isNoteLocked(activeNote) || unlockedSessionsRef.current[selectedNodeId]) {
+        await saveCurrentNote();
+      }
     }
     pendingContentRef.current = null;
+    setUnlockedSessions({});
+    unlockedSessionsRef.current = {};
     setSelectedNodeId(null);
     setActiveNote(null);
     setOpenTabs([]);
@@ -403,14 +545,27 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let contentToSave = currentPlaintext;
 
     const isLocked = activeNote.metadata.custom_properties?.is_locked === true;
-    const sessionPass = unlockedPasswordsRef.current[activeNote.metadata.id];
-    const salt = activeNote.metadata.custom_properties?.lock_salt;
+    const session = unlockedSessionsRef.current[activeNote.metadata.id];
 
-    if (isLocked && sessionPass && salt) {
+    if (isLocked) {
+      if (!session) {
+        setSaveStatus('error');
+        setSaveError('Note is locked; cannot save without active decryption key.');
+        return;
+      }
       try {
-        contentToSave = await encryptNoteContent(currentPlaintext, sessionPass, salt);
-      } catch (err) {
+        contentToSave = await encryptWithSessionKey(
+          currentPlaintext,
+          session.key,
+          session.saltHex,
+          activeNote.metadata.id,
+          session.iterations
+        );
+      } catch (err: any) {
         console.error('Failed to encrypt note content during save:', err);
+        setSaveStatus('error');
+        setSaveError(err?.message || 'Encryption failed; plaintext was not sent.');
+        return;
       }
     }
 
@@ -426,6 +581,9 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         content: currentPlaintext,
       });
       pendingContentRef.current = null;
+      try {
+        sessionStorage.removeItem(`vault_draft_${activeNote.metadata.id}`);
+      } catch {}
       setSaveStatus('saved');
       setSaveError(null);
       setLastSavedTime(new Date());
@@ -452,6 +610,13 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!activeNote) return;
     pendingContentRef.current = newContent;
     setSaveStatus('unsaved');
+
+    // Persist unsaved draft in sessionStorage only for unlocked plaintext notes
+    if (!isNoteLocked(activeNote)) {
+      try {
+        sessionStorage.setItem(`vault_draft_${activeNote.metadata.id}`, newContent);
+      } catch {}
+    }
 
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
@@ -523,6 +688,43 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  // Inactivity auto-relock timer (skips locking if a save is pending or in flight)
+  useEffect(() => {
+    if (autoRelockMinutes <= 0 || Object.keys(unlockedSessions).length === 0) return;
+
+    let idleTimer: any = null;
+    const timeoutMs = autoRelockMinutes * 60 * 1000;
+
+    const resetTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (pendingContentRef.current !== null || saveStatus === 'saving') {
+          resetTimer();
+          return;
+        }
+        relockAllNotes().catch(() => {});
+      }, timeoutMs);
+    };
+
+    const events = ['keydown', 'mousedown', 'touchstart'];
+    events.forEach(ev => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      events.forEach(ev => window.removeEventListener(ev, resetTimer));
+    };
+  }, [autoRelockMinutes, unlockedSessions, saveStatus]);
+
+  // Clear key references on tab close / unload
+  useEffect(() => {
+    const handleUnload = () => {
+      unlockedSessionsRef.current = {};
+    };
+    window.addEventListener('beforeunload', handleUnload);
+    return () => window.removeEventListener('beforeunload', handleUnload);
+  }, []);
+
   // Initial load
   useEffect(() => {
     refreshAllData().then(() => {
@@ -585,10 +787,13 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setNoteLockModalOpen,
         isNoteLocked,
         isNoteUnlockedInSession,
-        unlockNoteInSession,
+        unlockLockedNote,
         lockNoteWithPassword,
         removeNotePassword,
         relockNoteInSession,
+        relockAllNotes,
+        autoRelockMinutes,
+        setAutoRelockMinutes,
         selectNode,
         selectNote: selectNode,
         openTab,

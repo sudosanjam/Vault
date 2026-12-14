@@ -57,8 +57,17 @@ class ImportService:
 
     def import_zip_package(self, zip_bytes: bytes, collision_policy: str = "rename") -> Dict[str, Any]:
         """
-        Import a ZIP archive containing notes and attachments.
+        Import a ZIP archive containing notes and attachments with strict archive-bomb,
+        symlink, duplicate-entry, and path-traversal protections.
         """
+        MAX_ZIP_BYTES = 100 * 1024 * 1024
+        MAX_MEMBERS = 5_000
+        MAX_TOTAL_UNCOMPRESSED = 250 * 1024 * 1024
+        MAX_COMPRESSION_RATIO = 100
+
+        if len(zip_bytes) > MAX_ZIP_BYTES:
+            raise ValueError("Import ZIP exceeds maximum allowed upload size.")
+
         imported_notes = 0
         imported_attachments = 0
 
@@ -68,13 +77,32 @@ class ImportService:
             zip_file.write_bytes(zip_bytes)
 
             with zipfile.ZipFile(zip_file, "r") as zf:
-                for member in zf.infolist():
-                    target_path = tmp_dir / member.filename
-                    # Security check: prevent traversal
-                    try:
-                        target_path.resolve().relative_to(tmp_dir.resolve())
-                    except ValueError:
-                        continue
+                infos = zf.infolist()
+                if len(infos) > MAX_MEMBERS:
+                    raise ValueError("Import ZIP exceeds maximum member count.")
+
+                seen = set()
+                total_uncompressed = 0
+                for member in infos:
+                    name = member.filename
+                    if name in seen:
+                        raise ValueError(f"Duplicate ZIP entry detected: {name}")
+                    seen.add(name)
+
+                    unix_mode = (member.external_attr >> 16) & 0o170000
+                    if unix_mode == 0o120000:
+                        raise ValueError(f"Symlink entry not permitted in import ZIP: {name}")
+                    if name.startswith("/") or name.startswith("\\") or ".." in Path(name).parts or ":" in name:
+                        raise ValueError(f"Unsafe ZIP member path: {name}")
+
+                    total_uncompressed += member.file_size
+                    if total_uncompressed > MAX_TOTAL_UNCOMPRESSED:
+                        raise ValueError("Import ZIP exceeds maximum uncompressed size.")
+                    if member.compress_size > 0 and (member.file_size / member.compress_size) > MAX_COMPRESSION_RATIO:
+                        raise ValueError(f"Suspicious compression ratio in import ZIP: {name}")
+
+                    target_path = (tmp_dir / name).resolve()
+                    target_path.relative_to(tmp_dir.resolve())
                     zf.extract(member, tmp_dir)
 
             # Process notes

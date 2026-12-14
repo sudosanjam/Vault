@@ -12,7 +12,7 @@ PROJECT_ROOT="$REPO_ROOT/vault-app"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 VENV_PYTHON="$BACKEND_DIR/venv/bin/python"
 
-HOST_IP="0.0.0.0"
+HOST_IP="127.0.0.1"
 PORT=8000
 NO_BROWSER=false
 
@@ -89,8 +89,14 @@ if [ ! -d "$VAULT_DIRECTORY" ]; then
     fi
 fi
 export VAULT_DIRECTORY
-export HOST="$HOST_IP"
-export PORT="$PORT"
+export VAULT_PATH="$VAULT_DIRECTORY"
+export VAULT_HOST="$HOST_IP"
+export VAULT_PORT="$PORT"
+if [ "$HOST_IP" != "127.0.0.1" ] && [ "$HOST_IP" != "localhost" ]; then
+    export VAULT_ALLOW_LAN="true"
+else
+    export VAULT_ALLOW_LAN="false"
+fi
 
 # Check if Vault (or another process) is already listening on $PORT
 # (Do not rely on `ss`, which is often missing or blocked by SELinux on Android)

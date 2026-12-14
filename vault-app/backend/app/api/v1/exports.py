@@ -27,9 +27,15 @@ def generate_export(req: ExportRequest, services: ServiceContainer = Depends(get
 
 @router.get("/download/{filename}")
 def download_export(filename: str, services: ServiceContainer = Depends(get_services)):
-    """Download generated export file."""
-    file_path = (services.vault.exports_dir / filename).resolve()
-    if not services.vault.is_safe_path(file_path) or not file_path.exists():
+    """Download generated export file safely."""
+    if not filename or Path(filename).name != filename or filename in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Invalid export filename.")
+    candidate = services.vault.exports_dir / filename
+    if (
+        not services.vault.is_safe_path(candidate, base_dir=services.vault.exports_dir)
+        or not candidate.exists()
+        or not candidate.is_file()
+    ):
         raise HTTPException(status_code=404, detail="Export file not found.")
 
-    return FileResponse(path=str(file_path), filename=filename)
+    return FileResponse(path=str(candidate.resolve()), filename=filename)

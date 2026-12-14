@@ -185,23 +185,70 @@ class BackupService:
             return None, False
 
     def verify_backup_archive(self, archive_path: Path) -> bool:
-        """Thoroughly test archive zip integrity and SHA-256 checksums."""
+        """Thoroughly test archive zip integrity, member safety, bomb limits, and SHA-256 checksums."""
+        MAX_MEMBERS = 50_000
+        MAX_MEMBER_BYTES = 100 * 1024 * 1024
+        MAX_TOTAL_UNCOMPRESSED = 500 * 1024 * 1024
+        MAX_COMPRESSION_RATIO = 100
+
         manifest, is_valid = self.inspect_backup_archive(archive_path)
         if not is_valid or not manifest:
             raise ValueError("Corrupted or invalid backup: missing or unreadable manifest.json.")
 
         with zipfile.ZipFile(archive_path, "r") as zf:
-            # Check zip file integrity
+            infos = zf.infolist()
+            if len(infos) > MAX_MEMBERS:
+                raise ValueError("Backup archive exceeds maximum member count.")
+
+            seen_names = set()
+            total_uncompressed = 0
+            for info in infos:
+                name = info.filename
+                if name in seen_names:
+                    raise ValueError(f"Duplicate archive member detected: {name}")
+                seen_names.add(name)
+
+                # Reject symlinks, absolute paths, drive prefixes, UNC, and traversal
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise ValueError(f"Symlink entry not permitted in backup archive: {name}")
+                if name.startswith("/") or name.startswith("\\") or ".." in Path(name).parts or ":" in name:
+                    raise ValueError(f"Unsafe archive member path: {name}")
+
+                if info.file_size > MAX_MEMBER_BYTES:
+                    raise ValueError(f"Archive member '{name}' exceeds maximum allowed file size.")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_TOTAL_UNCOMPRESSED:
+                    raise ValueError("Backup archive exceeds maximum total uncompressed size.")
+                if info.compress_size > 0 and (info.file_size / info.compress_size) > MAX_COMPRESSION_RATIO:
+                    raise ValueError(f"Suspicious compression ratio in archive member: {name}")
+
+            # Exact member list must match manifest.files + manifest.json
+            manifest_paths = {f.path for f in manifest.files}
+            expected_names = manifest_paths | {"manifest.json"}
+            unexpected = seen_names - expected_names
+            if unexpected:
+                raise ValueError(f"Unexpected files in backup archive: {sorted(unexpected)[:5]}")
+
             bad_file = zf.testzip()
             if bad_file:
                 raise ValueError(f"Corrupted zip entry found: {bad_file}")
 
-            # Verify checksums for each file
+            # Stream-verify size and SHA-256 for each file (avoid unbounded read())
             for finfo in manifest.files:
-                if finfo.path not in zf.namelist():
+                if finfo.path not in seen_names:
                     raise ValueError(f"Missing file in archive: {finfo.path}")
-                content = zf.read(finfo.path)
-                checksum = hashlib.sha256(content).hexdigest()
+                h = hashlib.sha256()
+                actual_size = 0
+                with zf.open(finfo.path, "r") as member_stream:
+                    while chunk := member_stream.read(65536):
+                        actual_size += len(chunk)
+                        if actual_size > MAX_MEMBER_BYTES:
+                            raise ValueError(f"Archive member '{finfo.path}' exceeded size limit during read.")
+                        h.update(chunk)
+                if actual_size != finfo.size_bytes:
+                    raise ValueError(f"Size mismatch for {finfo.path}: expected {finfo.size_bytes}, got {actual_size}")
+                checksum = h.hexdigest()
                 if checksum != finfo.sha256:
                     raise ValueError(f"Checksum mismatch for {finfo.path}: expected {finfo.sha256}, got {checksum}")
 

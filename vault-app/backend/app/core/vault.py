@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from typing import Any, Dict, Optional
 import yaml
@@ -129,32 +130,103 @@ class VaultManager:
                 "backup_retention_count": 10,
                 "auto_backup_on_startup": False,
                 "auto_check_updates": True,
+                "lan_enabled": False,
+                "lan_port": 8000,
                 "theme": "obsidian",
             }
             self.save_config(default_config)
 
-    def is_safe_path(self, target_path: Path) -> bool:
-        """Verify that target_path is within the vault root directory (prevent traversal)."""
+    @staticmethod
+    def _has_untrusted_reparse_point(path: Path, stop_at: Path) -> bool:
+        """Return True if any path component strictly below stop_at up to path is a symlink/junction."""
         try:
+            stop_resolved = stop_at.resolve()
+        except Exception:
+            return True
+
+        cur = path
+        while True:
+            try:
+                if cur.resolve() == stop_resolved:
+                    break
+            except Exception:
+                return True
+            try:
+                st = os.lstat(str(cur))
+                if stat.S_ISLNK(st.st_mode):
+                    return True
+                file_attrs = getattr(st, "st_file_attributes", 0)
+                if file_attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+                    return True
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return True
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        return False
+
+    def is_safe_path(
+        self,
+        target_path: Path,
+        base_dir: Optional[Path] = None,
+        allow_symlinks: bool = False,
+    ) -> bool:
+        """
+        Verify that target_path is strictly contained within base_dir (default: vault root),
+        rejecting traversal, UNC paths, null bytes, and untrusted symlinks/Windows junctions.
+        """
+        try:
+            raw_str = str(target_path)
+            if "\x00" in raw_str:
+                return False
+            if raw_str.startswith("\\\\") or raw_str.startswith("//"):
+                return False
+
+            anchor = (base_dir or self.root_path).resolve()
+            candidate = Path(os.path.abspath(raw_str))
+            if not allow_symlinks and self._has_untrusted_reparse_point(candidate, anchor):
+                return False
+
             resolved = target_path.resolve()
-            return self.root_path in resolved.parents or resolved == self.root_path
+            resolved.relative_to(anchor)
+            return True
         except Exception:
             return False
 
     def atomic_write(self, target_path: Path, content: str) -> None:
-        """Write content to temporary file in metadata/.tmp and atomically replace destination."""
+        """Write text to temporary file in metadata/.tmp, flush+fsync, and atomically replace destination."""
+        self.atomic_write_bytes(target_path, content.encode("utf-8"))
+
+    def atomic_write_bytes(self, target_path: Path, data: bytes) -> None:
+        """Write bytes to temporary file in metadata/.tmp, flush+fsync, and atomically replace destination."""
         if not self.is_safe_path(target_path):
             raise PermissionError(f"Access denied: path {target_path} is outside the vault boundary.")
-        
+
         target_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_dir = self.metadata_dir / ".tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
-        
-        with tempfile.NamedTemporaryFile("w", dir=str(tmp_dir), delete=False, encoding="utf-8") as tf:
-            tf.write(content)
-            temp_name = tf.name
 
-        os.replace(temp_name, str(target_path))
+        temp_name: Optional[str] = None
+        try:
+            with tempfile.NamedTemporaryFile("wb", dir=str(tmp_dir), delete=False) as tf:
+                temp_name = tf.name
+                tf.write(data)
+                tf.flush()
+                os.fsync(tf.fileno())
+
+            # Re-verify target containment immediately before replacement (TOCTOU guard)
+            if not self.is_safe_path(target_path):
+                raise PermissionError(f"Access denied: path {target_path} is outside the vault boundary.")
+            os.replace(temp_name, str(target_path))
+            temp_name = None
+        finally:
+            if temp_name and os.path.exists(temp_name):
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
 
     def read_file(self, target_path: Path) -> str:
         """Safely read text file within the vault boundary."""

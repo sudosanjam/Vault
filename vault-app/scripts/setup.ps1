@@ -1,4 +1,4 @@
-﻿# Vault One-Click Setup Script (PowerShell)
+# Vault One-Click Setup Script (PowerShell)
 # Automatically checks, installs, and configures all system requirements:
 # 1. Python 3.10+ (auto-installs if missing via winget or official installer)
 # 2. Node.js 18+ & npm (auto-installs if missing via winget or official MSI)
@@ -14,19 +14,6 @@ $ProjectRoot = Split-Path -Parent $ScriptDir
 $RepoRoot = Split-Path -Parent $ProjectRoot
 $BackendDir = Join-Path $ProjectRoot "backend"
 $FrontendDir = Join-Path $ProjectRoot "frontend"
-
-# Unblock scripts/executables (clears Mark-of-the-Web on fresh ZIP downloads)
-try {
-    Get-ChildItem -Path $RepoRoot -Recurse -Include *.ps1,*.bat,*.exe -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
-} catch {}
-
-# Best-effort: allow user-level PowerShell scripts so start.ps1/stop.ps1 work directly
-try {
-    $curPolicy = Get-ExecutionPolicy -Scope CurrentUser -ErrorAction SilentlyContinue
-    if ($curPolicy -eq "Undefined" -or $curPolicy -eq "Restricted") {
-        Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction SilentlyContinue
-    }
-} catch {}
 
 function Write-Step {
     param([string]$Message)
@@ -466,9 +453,13 @@ if ($LASTEXITCODE -ne 0) {
 Write-Step "Installing Frontend dependencies..."
 Push-Location $FrontendDir
 try {
-    & $NpmExe install
+    if (Test-Path (Join-Path $FrontendDir "package-lock.json")) {
+        & $NpmExe ci
+    } else {
+        & $NpmExe install
+    }
     if ($LASTEXITCODE -ne 0) {
-        throw "npm install failed with exit code $LASTEXITCODE."
+        throw "npm ci failed with exit code $LASTEXITCODE."
     }
     Write-Success "Frontend dependencies installed successfully."
 
@@ -535,14 +526,6 @@ $SessionJson = Join-Path $RepoRoot "vault_session.json"
 if (Test-Path $SessionJson) {
     try { attrib +h "$SessionJson" } catch {}
 }
-
-# Ensure Windows Firewall allows LAN sync on port 8000 (best-effort)
-try {
-    $fw = Get-NetFirewallRule -DisplayName "Vault PKM Server" -ErrorAction SilentlyContinue
-    if (-not $fw) {
-        New-NetFirewallRule -DisplayName "Vault PKM Server" -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow -ErrorAction SilentlyContinue | Out-Null
-    }
-} catch {}
 
 Write-Host "`n========================================================" -ForegroundColor Green
 Write-Host "       Vault One-Click Setup COMPLETED Successfully!   " -ForegroundColor Green

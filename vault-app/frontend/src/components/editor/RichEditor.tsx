@@ -17,7 +17,7 @@ import { api } from '../../api/client';
 import { useVault } from '../../state/VaultContext';
 import { Badge } from '../ui/Badge';
 import { EditorToolbar } from './EditorToolbar';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Lock, ShieldCheck, Unlock } from 'lucide-react';
 
 const lowlight = createLowlight(common);
 
@@ -41,7 +41,16 @@ export const RichEditor: React.FC = () => {
     activeNote,
     updateActiveNoteContent,
     updateActiveNoteMetadata,
+    isNoteLocked,
+    isNoteUnlockedInSession,
+    unlockLockedNote,
+    relockNoteInSession,
+    setNoteLockModalOpen,
   } = useVault();
+
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [isUnlocking, setIsUnlocking] = useState(false);
 
   const [title, setTitle] = useState('');
   const [showLinkPopup, setShowLinkPopup] = useState(false);
@@ -237,6 +246,67 @@ export const RichEditor: React.FC = () => {
     );
   }
 
+  const noteIsLocked = isNoteLocked(activeNote);
+  const noteIsUnlocked = isNoteUnlockedInSession(activeNote.metadata.id);
+
+  if (noteIsLocked && !noteIsUnlocked) {
+    const handleUnlock = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!unlockPassword) return;
+      setUnlockError(null);
+      setIsUnlocking(true);
+      try {
+        await unlockLockedNote(activeNote.metadata.id, unlockPassword);
+        setUnlockPassword('');
+      } catch (err: any) {
+        setUnlockError(err?.message || 'Incorrect password or corrupted note.');
+      } finally {
+        setIsUnlocking(false);
+      }
+    };
+
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-white dark:bg-vault-900 text-center">
+        <div className="max-w-sm w-full p-6 rounded-2xl border border-vault-200 dark:border-vault-800 bg-vault-50/70 dark:bg-vault-950/60 shadow-lg space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
+            <Lock size={22} />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-vault-900 dark:text-vault-100">
+              {activeNote.metadata.title}
+            </h2>
+            <p className="text-xs text-vault-400 mt-1">
+              This note is encrypted with AES-256-GCM. Enter its passphrase to decrypt it for this session.
+            </p>
+          </div>
+          {unlockError && (
+            <div className="p-2 text-xs rounded-lg bg-red-500/10 border border-red-500/30 text-red-400">
+              {unlockError}
+            </div>
+          )}
+          <form onSubmit={handleUnlock} className="space-y-2.5">
+            <input
+              type="password"
+              value={unlockPassword}
+              onChange={e => setUnlockPassword(e.target.value)}
+              placeholder="Enter note passphrase..."
+              autoFocus
+              className="w-full px-3 py-2 text-xs bg-white dark:bg-vault-900 border border-vault-200 dark:border-vault-700 rounded-xl text-vault-900 dark:text-vault-100 focus:outline-none focus:border-[var(--accent-primary)]"
+            />
+            <button
+              type="submit"
+              disabled={isUnlocking || !unlockPassword}
+              className="w-full py-2 rounded-xl bg-[var(--accent-primary)] text-vault-950 font-semibold text-xs hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-1.5"
+            >
+              <Unlock size={13} />
+              <span>{isUnlocking ? 'Decrypting...' : 'Unlock Note'}</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 flex flex-col h-full bg-white dark:bg-vault-900 overflow-hidden relative">
       {/* Sleek Apple-inspired Editor Toolbar */}
@@ -259,15 +329,39 @@ export const RichEditor: React.FC = () => {
       }`}>
         <div className="max-w-4xl mx-auto py-4 sm:py-8 px-3.5 sm:px-10">
           {/* Note Metadata Header */}
-          <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 mb-3 sm:mb-4">
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent-primary)] uppercase tracking-wider">
-              {activeNote.metadata.note_type}
-            </span>
-            {activeNote.metadata.tags.map(t => (
-              <Badge key={t} variant="default" size="sm">
-                #{t}
-              </Badge>
-            ))}
+          <div className="flex items-center justify-between flex-wrap gap-1.5 sm:gap-2 mb-3 sm:mb-4">
+            <div className="flex items-center flex-wrap gap-1.5 sm:gap-2">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent-primary)] uppercase tracking-wider">
+                {activeNote.metadata.note_type}
+              </span>
+              {activeNote.metadata.tags.map(t => (
+                <Badge key={t} variant="default" size="sm">
+                  #{t}
+                </Badge>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {noteIsLocked && noteIsUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => relockNoteInSession(activeNote.metadata.id)}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20 transition-colors"
+                  title="Re-lock note immediately"
+                >
+                  <ShieldCheck size={12} />
+                  <span>Unlocked · Re-lock</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNoteLockModalOpen(true)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-vault-100 dark:bg-vault-800 text-vault-600 dark:text-vault-300 border border-vault-200 dark:border-vault-700 hover:border-[var(--accent-primary)] transition-colors"
+                title="Note encryption & lock settings"
+              >
+                <Lock size={11} />
+                <span>{noteIsLocked ? 'Security' : 'Lock'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Note Title Input with Smooth Polish */}

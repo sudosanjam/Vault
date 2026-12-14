@@ -9,12 +9,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.api.deps import ServiceContainer, get_services
+from app.config import settings
 
 router = APIRouter(prefix="/attachments", tags=["Attachments"])
 
 
 class CleanupOrphansPayload(BaseModel):
     orphaned_paths: List[str]
+    confirm: bool = True
 
 
 @router.post("/upload")
@@ -23,9 +25,11 @@ async def upload_attachment(
     services: ServiceContainer = Depends(get_services),
 ) -> Dict[str, Any]:
     """Upload a file attachment with collision-resistant storage."""
-    file_bytes = await file.read()
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename missing.")
+    file_bytes = await file.read()
+    if len(file_bytes) > settings.MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Attachment exceeds maximum allowed upload size.")
 
     att_info = services.att_mgr.save_attachment(file.filename, file_bytes)
     # Add direct preview/fetch URL
@@ -35,12 +39,19 @@ async def upload_attachment(
 
 @router.get("/file/{file_path:path}")
 def serve_attachment(file_path: str, services: ServiceContainer = Depends(get_services)):
-    """Serve attachment file safely."""
-    abs_path = (services.vault.root_path / file_path).resolve()
-    if not services.vault.is_safe_path(abs_path) or not abs_path.exists() or not abs_path.is_file():
+    """Serve attachment file safely (strictly contained under attachments_dir)."""
+    rel = file_path.replace("\\", "/").lstrip("/")
+    if rel.startswith("attachments/"):
+        rel = rel[len("attachments/"):]
+    candidate = services.vault.attachments_dir / rel
+    if (
+        not services.vault.is_safe_path(candidate, base_dir=services.vault.attachments_dir)
+        or not candidate.exists()
+        or not candidate.is_file()
+    ):
         raise HTTPException(status_code=404, detail="Attachment file not found.")
 
-    return FileResponse(path=str(abs_path))
+    return FileResponse(path=str(candidate.resolve()))
 
 
 @router.get("/list")
@@ -98,5 +109,7 @@ def cleanup_orphaned_attachments(
     services: ServiceContainer = Depends(get_services),
 ) -> Dict[str, Any]:
     """Delete confirmed orphaned attachments."""
+    if not payload.confirm:
+        raise HTTPException(status_code=400, detail="Explicit confirmation required to delete attachments.")
     deleted = services.att_mgr.cleanup_orphans(payload.orphaned_paths)
     return {"deleted_count": len(deleted), "deleted_files": deleted}

@@ -326,5 +326,13 @@ if [ "$NO_BROWSER" = false ]; then
     ) &
 fi
 
+export VAULT_HOST="$HOST_IP"
+export VAULT_PORT="$PORT"
+if [ "$HOST_IP" != "127.0.0.1" ] && [ "$HOST_IP" != "localhost" ]; then
+    export VAULT_ALLOW_LAN="true"
+else
+    export VAULT_ALLOW_LAN="false"
+fi
+
 cd "$BACKEND_DIR"
 exec "$VENV_PYTHON" -m uvicorn app.main:app --host "$HOST_IP" --port "$PORT" --log-level info

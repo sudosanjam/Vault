@@ -20,6 +20,7 @@ import { DiagnosticsModal } from './components/modals/DiagnosticsModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { VaultPickerModal } from './components/modals/VaultPickerModal';
 import { SyncModal } from './components/modals/SyncModal';
+import { NoteLockModal } from './components/modals/NoteLockModal';
 
 
 import {
@@ -68,6 +69,8 @@ const MainLayout: React.FC = () => {
     setSettingsModalOpen,
     vaultPickerModalOpen,
     setVaultPickerModalOpen,
+    noteLockModalOpen,
+    setNoteLockModalOpen,
   } = useVault();
 
 
@@ -306,6 +309,7 @@ const MainLayout: React.FC = () => {
       <SettingsModal isOpen={settingsModalOpen} onClose={() => setSettingsModalOpen(false)} />
       <VaultPickerModal isOpen={vaultPickerModalOpen} onClose={() => setVaultPickerModalOpen(false)} />
       <SyncModal />
+      <NoteLockModal isOpen={noteLockModalOpen} onClose={() => setNoteLockModalOpen(false)} />
     </div>
 
   );

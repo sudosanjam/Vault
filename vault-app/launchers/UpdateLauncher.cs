@@ -101,23 +101,38 @@ namespace Vault
                     return;
                 }
 
+                // Check for uncommitted local changes before pulling
+                string dirtyCheck = RunGitCommand(rootDir, "status --porcelain");
+                if (!string.IsNullOrEmpty(dirtyCheck) && !string.IsNullOrEmpty(dirtyCheck.Trim()))
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine("\n [ERROR] Local repository has uncommitted changes. Update aborted to protect your files.");
+                    Console.ResetColor();
+                    Console.WriteLine(" Commit or stash your changes before updating.");
+                    Console.WriteLine("\n Press any key to exit...");
+                    Console.ReadKey();
+                    return;
+                }
+
+                string preUpdateSha = (RunGitCommand(rootDir, "rev-parse HEAD") ?? "").Trim();
+
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine("\n [*] Pulling updates from GitHub...");
+                Console.WriteLine("\n [*] Pulling updates from GitHub (rollback point: " + (preUpdateSha.Length >= 7 ? preUpdateSha.Substring(0, 7) : "HEAD") + ")...");
                 Console.ResetColor();
 
-                string pullResult = RunGitCommand(rootDir, "pull origin main");
+                string pullResult = RunGitCommand(rootDir, "pull --ff-only origin main");
                 Console.WriteLine(pullResult);
 
-                // Check if frontend rebuild is needed
-                string distHtml = Path.Combine(rootDir, @"vault-app\frontend\dist\index.html");
+                // Rebuild frontend and roll back automatically if build fails
                 Console.ForegroundColor = ConsoleColor.Yellow;
                 Console.WriteLine(" [*] Ensuring frontend and dependencies are current...");
                 Console.ResetColor();
 
+                int buildExit = -1;
                 ProcessStartInfo npmPsi = new ProcessStartInfo
                 {
                     FileName = "cmd.exe",
-                    Arguments = "/c npm run build",
+                    Arguments = "/c npm ci && npm run build",
                     WorkingDirectory = Path.Combine(rootDir, @"vault-app\frontend"),
                     UseShellExecute = false
                 };
@@ -126,9 +141,22 @@ namespace Vault
                     using (Process proc = Process.Start(npmPsi))
                     {
                         proc.WaitForExit();
+                        buildExit = proc.ExitCode;
                     }
                 }
                 catch { }
+
+                if (buildExit != 0 && !string.IsNullOrEmpty(preUpdateSha))
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine("\n [ERROR] Frontend build failed (Exit Code: " + buildExit + "). Rolling back to " + preUpdateSha + "...");
+                    Console.ResetColor();
+                    RunGitCommand(rootDir, "reset --hard " + preUpdateSha);
+                    Console.WriteLine(" Rollback complete. Your previous working version has been restored.");
+                    Console.WriteLine("\n Press any key to exit...");
+                    Console.ReadKey();
+                    return;
+                }
 
                 Console.ForegroundColor = ConsoleColor.Green;
                 Console.WriteLine("\n ========================================================================");

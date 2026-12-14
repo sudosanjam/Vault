@@ -4,7 +4,7 @@
 
 param (
     [string]$VaultPath = "",
-    [string]$HostIp = "0.0.0.0",
+    [string]$HostIp = "127.0.0.1",
     [int]$Port = 8000,
     [switch]$NoBrowser,
     [switch]$ForceSetup,
@@ -74,17 +74,11 @@ if (-not (Test-Path $VaultPath)) {
 }
 
 $env:VAULT_DIRECTORY = $VaultPath
-$env:HOST = $HostIp
-$env:PORT = $Port.ToString()
-$env:ALLOW_LAN = "true"
-
-# Ensure Windows Firewall allows LAN sync connections on Port
-try {
-    $fw = Get-NetFirewallRule -DisplayName "Vault PKM Server" -ErrorAction SilentlyContinue
-    if (-not $fw) {
-        New-NetFirewallRule -DisplayName "Vault PKM Server" -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow -ErrorAction SilentlyContinue | Out-Null
-    }
-} catch {}
+$env:VAULT_PATH = $VaultPath
+$env:VAULT_HOST = $HostIp
+$env:VAULT_PORT = $Port.ToString()
+$isLanBind = ($HostIp -ne "127.0.0.1" -and $HostIp -ne "localhost")
+$env:VAULT_ALLOW_LAN = if ($isLanBind) { "true" } else { "false" }
 
 # Check for existing active port listener
 $existingConn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue

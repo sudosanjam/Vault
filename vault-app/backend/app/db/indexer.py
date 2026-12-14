@@ -12,25 +12,28 @@ from app.db.database import Database
 from app.models.note import NoteMetadata
 
 
+def _is_protected_note(meta: NoteMetadata, body: str) -> bool:
+    """Return True if a note is password-protected or contains an encrypted envelope."""
+    if meta.custom_properties.get("is_locked") is True:
+        return True
+    stripped = (body or "").strip()
+    return stripped.startswith("<!-- VAULT_ENCRYPTED_v1:") or stripped.startswith("<!-- VAULT_ENCRYPTED_v2:")
+
+
 class Indexer:
     def __init__(self, vault_mgr: VaultManager, db: Database):
         self.vault = vault_mgr
         self.db = db
 
     def rebuild_full_index(self) -> Dict[str, int]:
-        """Completely wipe and rebuild derived index from all markdown files in the vault."""
+        """Atomically rebuild derived index from all markdown files in a single transaction."""
         start_time = time.time()
-        
-        with self.db.transaction() as conn:
-            # Clear all indexed tables
-            conn.execute("DELETE FROM attachment_refs;")
-            conn.execute("DELETE FROM attachments;")
-            conn.execute("DELETE FROM edges;")
-            conn.execute("DELETE FROM nodes;")
-            conn.execute("DELETE FROM fts_nodes;")
 
-        # Scan and index all notes
-        note_files = list(self.vault.nodes_dir.glob("*.md"))
+        # 1. Scan and parse all non-symlink notes into memory first so a parse error never wipes the DB
+        note_files = [
+            p for p in self.vault.nodes_dir.glob("*.md")
+            if not p.is_symlink() and self.vault.is_safe_path(p, base_dir=self.vault.nodes_dir)
+        ]
         indexed_notes: Dict[str, Tuple[NoteMetadata, str, Path]] = {}
         title_to_id: Dict[str, str] = {}
         alias_to_id: Dict[str, str] = {}
@@ -41,7 +44,7 @@ class Indexer:
                 default_id = f"node_{file_path.stem}"
                 default_title = file_path.stem.replace("-", " ").title()
                 meta, body = parse_note_content(content, default_id, default_title)
-                
+
                 indexed_notes[meta.id] = (meta, body, file_path)
                 title_to_id[meta.title.strip().lower()] = meta.id
                 for alias in meta.aliases:
@@ -77,13 +80,16 @@ class Indexer:
                 )
             )
 
+            is_protected = _is_protected_note(meta, body)
+            fts_body = "" if is_protected else body
+
             fts_records.append(
                 (
                     meta.id,
                     meta.title,
                     " ".join(meta.aliases),
                     " ".join(meta.tags),
-                    body,
+                    fts_body,
                 )
             )
 
@@ -102,42 +108,48 @@ class Indexer:
                     (note_id, target_id, target_title, rel.type, rel.label, is_broken)
                 )
 
-            # Wikilinks
-            parsed_links = extract_internal_links(body)
-            for link in parsed_links:
-                target_key = link.target.strip().lower()
-                target_id = None
-                is_broken = 0
-                
-                if link.target in indexed_notes:
-                    target_id = link.target
-                elif target_key in title_to_id:
-                    target_id = title_to_id[target_key]
-                elif target_key in alias_to_id:
-                    target_id = alias_to_id[target_key]
-                else:
-                    target_id = link.target
-                    is_broken = 1
+            if not is_protected:
+                # Wikilinks
+                parsed_links = extract_internal_links(body)
+                for link in parsed_links:
+                    target_key = link.target.strip().lower()
+                    target_id = None
+                    is_broken = 0
 
-                target_title = indexed_notes[target_id][0].title if target_id in indexed_notes else link.target
-                edge_records.append(
-                    (note_id, target_id, target_title, "inline_link", link.display or link.heading, is_broken)
-                )
+                    if link.target in indexed_notes:
+                        target_id = link.target
+                    elif target_key in title_to_id:
+                        target_id = title_to_id[target_key]
+                    elif target_key in alias_to_id:
+                        target_id = alias_to_id[target_key]
+                    else:
+                        target_id = link.target
+                        is_broken = 1
 
-            # Attachments
-            att_paths = extract_attachment_paths(body)
-            for att_rel in att_paths:
-                att_abs = self.vault.root_path / att_rel
-                if att_abs.exists() and att_abs.is_file():
-                    att_id = f"att_{att_abs.name}"
-                    stat = att_abs.stat()
-                    att_records.append(
-                        (att_id, att_rel.replace("\\", "/"), att_abs.name, stat.st_size)
+                    target_title = indexed_notes[target_id][0].title if target_id in indexed_notes else link.target
+                    edge_records.append(
+                        (note_id, target_id, target_title, "inline_link", link.display or link.heading, is_broken)
                     )
-                    att_ref_records.append((note_id, att_id))
 
-        # Single fast batch transaction
+                # Attachments
+                att_paths = extract_attachment_paths(body)
+                for att_rel in att_paths:
+                    att_abs = self.vault.root_path / att_rel
+                    if att_abs.exists() and att_abs.is_file():
+                        att_id = f"att_{att_abs.name}"
+                        stat = att_abs.stat()
+                        att_records.append(
+                            (att_id, att_rel.replace("\\", "/"), att_abs.name, stat.st_size)
+                        )
+                        att_ref_records.append((note_id, att_id))
+
+        # Single atomic batch transaction: clear and repopulate together
         with self.db.transaction(foreign_keys=False) as conn:
+            conn.execute("DELETE FROM attachment_refs;")
+            conn.execute("DELETE FROM attachments;")
+            conn.execute("DELETE FROM edges;")
+            conn.execute("DELETE FROM nodes;")
+            conn.execute("DELETE FROM fts_nodes;")
             conn.executemany(
                 """
                 INSERT INTO nodes (id, file_path, title, parent_id, note_type, tags, aliases, custom_properties, created_at, modified_at, content_hash, file_mtime)
@@ -272,6 +284,7 @@ class Indexer:
                     ),
                 )
                 
+                is_protected = _is_protected_note(meta, body)
                 conn.execute(
                     """
                     INSERT INTO fts_nodes (id, title, aliases, tags, content)
@@ -282,7 +295,7 @@ class Indexer:
                         meta.title,
                         " ".join(meta.aliases),
                         " ".join(meta.tags),
-                        body,
+                        "" if is_protected else body,
                     ),
                 )
 

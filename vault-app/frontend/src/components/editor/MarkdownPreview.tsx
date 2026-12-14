@@ -1,20 +1,43 @@
 import React, { useState } from 'react';
 import { useVault } from '../../state/VaultContext';
 import { Badge } from '../ui/Badge';
-import { BookOpen, Code, Eye } from 'lucide-react';
+import { BookOpen, Code, Eye, Lock } from 'lucide-react';
 
 interface MarkdownPreviewProps {
   readerMode?: boolean;
 }
 
 export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ readerMode = false }) => {
-  const { activeNote, selectNode, notesSummary, setIsReaderMode } = useVault();
+  const { activeNote, selectNode, notesSummary, setIsReaderMode, isNoteLocked, isNoteUnlockedInSession, setActiveTab } = useVault();
   const [showRaw, setShowRaw] = useState(false);
 
   if (!activeNote) {
     return (
       <div className="flex-1 flex items-center justify-center text-vault-400 text-sm p-6 text-center">
         Select a note to preview or read.
+      </div>
+    );
+  }
+
+  if (isNoteLocked(activeNote) && !isNoteUnlockedInSession(activeNote.metadata.id)) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <Lock size={28} className="text-amber-400" />
+        <h2 className="text-base font-bold text-vault-900 dark:text-vault-100">
+          {activeNote.metadata.title}
+        </h2>
+        <p className="text-xs text-vault-400 max-w-xs">
+          This note is locked and encrypted. Unlock it in the Editor view to preview or read.
+        </p>
+        {!readerMode && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('editor')}
+            className="px-3 py-1.5 rounded-lg bg-[var(--accent-primary)] text-vault-950 text-xs font-semibold"
+          >
+            Go to Editor to Unlock
+          </button>
+        )}
       </div>
     );
   }

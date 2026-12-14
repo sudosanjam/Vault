@@ -148,3 +148,13 @@ Measured on a Windows 11 host with Python 3.13 and SQLite 3:
 | **Graph BFS Local Traversal (depth=2)** | **6.63 ms** | < 25 ms |
 | **Global 2D Graph Construction** | **46.71 ms** | < 100 ms |
 | **SQLite DB Index Size** | **2.05 KB / note** | < 10 KB / note |
+
+
+---
+
+## 7. Client-Side Note Encryption Security Model
+
+- **Scope:** General Vault notes are local-first plaintext Markdown. Password-protected notes encrypt only the note body client-side before transmission to the local backend.
+- **Backend Visibility:** The FastAPI backend never receives the note password or plaintext of a locked note. SQLite FTS5 excludes locked note bodies (`fts_nodes.content = ""`), and exports redact locked note bodies unless password protection is explicitly removed. Backups preserve encrypted `.md` payloads verbatim.
+- **Browser Memory Lifecycle:** Unlocked notes retain only a non-extractable Web Crypto `CryptoKey` + salt/iteration metadata in React state/refs (never the raw password, never in `localStorage`/`sessionStorage`/IndexedDB). Key references and decrypted content are cleared on explicit relock, inactivity timeout (default 15 minutes), vault switch, and tab unload.
+- **Threat Model & Limitations:** Protects at-rest note bodies on disk, in backups, and over LAN sync from unauthorized readers without the passphrase. Does **not** protect against a compromised browser session, malicious browser extensions, OS-level malware/keyloggers, or an already compromised host while unlocked; JavaScript/V8 cannot guarantee deterministic memory zeroization prior to garbage collection.

@@ -53,7 +53,7 @@ def get_lan_ip():
 
 
 class VaultTrayApp:
-    def __init__(self, host="0.0.0.0", port=8000, vault_path=None, no_browser=False):
+    def __init__(self, host="127.0.0.1", port=8000, vault_path=None, no_browser=False):
         self.host = host
         self.port = port
         self.no_browser = no_browser
@@ -107,7 +107,10 @@ class VaultTrayApp:
         env["VAULT_DIRECTORY"] = self.vault_path
         env["HOST"] = self.host
         env["PORT"] = str(self.port)
-        env["ALLOW_LAN"] = "true"
+        is_lan = self.host not in ("127.0.0.1", "localhost", "::1")
+        env["VAULT_HOST"] = self.host
+        env["VAULT_PORT"] = str(self.port)
+        env["VAULT_ALLOW_LAN"] = "true" if is_lan else "false"
 
         # Open log file in append mode
         self.log_handle = open(LOG_FILE, "a", encoding="utf-8")
@@ -330,7 +333,7 @@ class VaultTrayApp:
 
 def main():
     parser = argparse.ArgumentParser(description="Vault System Tray Application")
-    parser.add_argument("--host", default="0.0.0.0", help="Host IP address (default: 0.0.0.0 for LAN access)")
+    parser.add_argument("--host", default="127.0.0.1", help="Host IP address (default: 127.0.0.1 loopback only)")
     parser.add_argument("--port", type=int, default=8000, help="Port (default: 8000)")
     parser.add_argument("--vault-path", default="", help="Path to vault notes directory")
     parser.add_argument("--no-browser", action="store_true", help="Do not open browser on startup")

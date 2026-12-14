@@ -29,6 +29,23 @@ class ConfigUpdatePayload(BaseModel):
     config: Dict[str, Any]
 
 
+class ApplyUpdatePayload(BaseModel):
+    confirm: bool = False
+
+
+def _validate_user_dir_path(raw_path: str) -> Path:
+    """Validate and canonicalize a user-supplied directory path (reject UNC, null bytes, symlinks)."""
+    clean = (raw_path or "").strip()
+    if not clean or "\x00" in clean:
+        raise HTTPException(status_code=400, detail="Invalid directory path.")
+    if clean.startswith("\\\\") or clean.startswith("//"):
+        raise HTTPException(status_code=400, detail="Network/UNC paths are not allowed.")
+    p = Path(clean)
+    if p.is_symlink():
+        raise HTTPException(status_code=400, detail="Symlink vault paths are not allowed.")
+    return p.resolve()
+
+
 @router.get("/diagnostics", response_model=SystemDiagnostics)
 def get_diagnostics(services: ServiceContainer = Depends(get_services)):
     """Run full system diagnostics and data integrity health check."""
@@ -68,10 +85,12 @@ def update_config(
 @router.post("/switch-vault")
 def switch_vault(payload: ReconfigureVaultPayload):
     """Switch active vault directory without restarting server and persist selection."""
-    new_path = Path(payload.vault_path).resolve()
+    new_path = _validate_user_dir_path(payload.vault_path)
     try:
         if not new_path.exists():
             new_path.mkdir(parents=True, exist_ok=True)
+        if not new_path.is_dir():
+            raise HTTPException(status_code=400, detail="Vault path must be a directory.")
         persist_active_vault_path(new_path)
         new_container = ServiceContainer.reconfigure_vault_path(new_path)
         new_container.indexer.rebuild_full_index()
@@ -98,7 +117,7 @@ def browse_folders(
     if not path or not path.strip():
         curr_dir = services.vault.root_path.parent
     else:
-        curr_dir = Path(path).resolve()
+        curr_dir = _validate_user_dir_path(path)
     
     if not curr_dir.exists() or not curr_dir.is_dir():
         curr_dir = services.vault.root_path.parent
@@ -182,14 +201,18 @@ def browse_folders(
 def create_vault(payload: CreateVaultPayload):
     """Create a new vault directory inside parent_path and switch to it."""
     clean_name = payload.name.strip()
-    if not clean_name:
-        raise HTTPException(status_code=400, detail="Vault folder name cannot be empty.")
+    if not clean_name or "/" in clean_name or "\\" in clean_name or clean_name in {".", ".."} or "\x00" in clean_name:
+        raise HTTPException(status_code=400, detail="Invalid vault folder name.")
     
-    parent = Path(payload.parent_path).resolve()
+    parent = _validate_user_dir_path(payload.parent_path)
     if not parent.exists():
         parent.mkdir(parents=True, exist_ok=True)
     
-    new_vault_dir = parent / clean_name
+    new_vault_dir = (parent / clean_name).resolve()
+    try:
+        new_vault_dir.relative_to(parent)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Vault folder must remain inside parent directory.")
     new_vault_dir.mkdir(parents=True, exist_ok=True)
     
     # Initialize and switch
@@ -271,12 +294,31 @@ async def check_updates(services: ServiceContainer = Depends(get_services)) -> D
 
 
 @router.post("/apply-update")
-def apply_update(services: ServiceContainer = Depends(get_services)) -> Dict[str, Any]:
-    """Pull the latest updates from GitHub."""
+def apply_update(
+    payload: ApplyUpdatePayload = ApplyUpdatePayload(),
+    services: ServiceContainer = Depends(get_services),
+) -> Dict[str, Any]:
+    """Pull the latest updates from GitHub (requires explicit confirmation)."""
+    if not payload.confirm:
+        raise HTTPException(status_code=400, detail="Explicit confirmation required to apply software updates.")
     repo_root = Path(__file__).resolve().parent.parent.parent.parent.parent
+    if not (repo_root / ".git").exists():
+        raise HTTPException(status_code=400, detail="Git repository metadata not found; cannot apply update.")
     try:
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if dirty.returncode == 0 and dirty.stdout.strip():
+            raise HTTPException(
+                status_code=409,
+                detail="Repository has uncommitted local changes. Commit or stash them before updating.",
+            )
         pull_res = subprocess.run(
-            ["git", "pull", "origin", "main"],
+            ["git", "pull", "--ff-only", "origin", "main"],
             cwd=str(repo_root),
             capture_output=True,
             text=True,

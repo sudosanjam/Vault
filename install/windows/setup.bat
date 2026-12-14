@@ -3,9 +3,6 @@ setlocal
 for %%I in ("%~dp0..\..") do set "REPO_ROOT=%%~fI"
 cd /d "%REPO_ROOT%"
 
-:: Unblock downloaded scripts/executables (clears Mark-of-the-Web on fresh ZIP downloads)
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -Path '%REPO_ROOT%' -Recurse -Include *.ps1,*.bat,*.exe -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue" >nul 2>&1
-
 if exist "%REPO_ROOT%\setup.exe" (
     "%REPO_ROOT%\setup.exe" %*
     exit /b %ERRORLEVEL%

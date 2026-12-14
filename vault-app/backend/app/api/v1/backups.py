@@ -50,6 +50,12 @@ def restore_backup(
 
 @router.delete("/{filename}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_backup(filename: str, services: ServiceContainer = Depends(get_services)):
-    """Delete a backup archive."""
+    """Delete a backup archive safely."""
+    from pathlib import Path
+    if not filename or Path(filename).name != filename or not filename.endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Invalid backup filename.")
+    candidate = services.vault.backups_dir / filename
+    if not services.vault.is_safe_path(candidate, base_dir=services.vault.backups_dir):
+        raise HTTPException(status_code=403, detail="Access denied: backup path outside boundary.")
     services.backup_service.delete_backup(filename)
     return None

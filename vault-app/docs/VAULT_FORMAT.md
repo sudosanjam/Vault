@@ -116,3 +116,28 @@ autosave_debounce_ms: 2000
 backup_retention_count: 10
 auto_backup_on_startup: false
 ```
+
+
+---
+
+## 7. Password-Protected Note Envelope (`v2` & Legacy `v1`)
+
+General Vault notes are stored as plaintext Markdown. Individual notes may optionally be password-protected using client-side Web Crypto encryption.
+
+### `v2` Encrypted Body Format
+```text
+<!-- VAULT_ENCRYPTED_v2:kdf=pbkdf2-sha256;iter=600000;salt=<32-hex>;iv=<24-hex>;aad=<noteId>;ct=<hex-ciphertext-and-tag> -->
+```
+- **Cipher:** AES-256-GCM (256-bit key, 128-bit authentication tag).
+- **KDF:** PBKDF2-HMAC-SHA256 with `600,000` iterations and a unique 16-byte random salt per note.
+- **Nonce (`iv`):** Fresh 12-byte CSPRNG nonce generated on every encryption/save.
+- **AAD:** UTF-8 `vault:v2:<noteId>`, binding ciphertext to its note identity.
+- **Verifier:** None stored on disk; password correctness is verified solely via authenticated AES-GCM decryption.
+- **Visible Metadata:** `id`, `title`, `parent_id`, `tags`, `aliases`, `note_type`, `relations`, `is_locked: true`, `lock_version: 2` remain unencrypted in YAML frontmatter so hierarchy and graph navigation remain functional.
+
+### Legacy `v1` Format & Migration
+```text
+<!-- VAULT_ENCRYPTED_v1:<24-hex-iv>:<hex-ciphertext-and-tag> -->
+```
+- Uses PBKDF2-HMAC-SHA256 (`100,000` iterations) with `lock_salt` in frontmatter and no AAD.
+- Upon successful unlock, `v1` notes are decrypted, re-encrypted into `v2`, verified via round-trip decryption, and persisted only after verification succeeds (removing legacy `lock_salt` and `lock_hash`).

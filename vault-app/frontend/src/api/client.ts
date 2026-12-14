@@ -10,9 +10,68 @@ import type {
 } from '../types';
 
 const API_BASE = '/api/v1';
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// Per-instance CSRF token kept strictly in memory (never localStorage, URLs, or logs)
+let _csrfToken: string | null = null;
+let _sessionBootstrapPromise: Promise<void> | null = null;
+
+async function ensureSession(forceRefresh: boolean = false): Promise<void> {
+  if (_csrfToken && !forceRefresh) return;
+  if (_sessionBootstrapPromise && !forceRefresh) {
+    return _sessionBootstrapPromise;
+  }
+  _sessionBootstrapPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/system/session`, {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        _csrfToken = data.csrf_token || null;
+      }
+    } finally {
+      _sessionBootstrapPromise = null;
+    }
+  })();
+  return _sessionBootstrapPromise;
+}
+
+async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  await ensureSession();
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (STATE_CHANGING_METHODS.has(method) && _csrfToken) {
+    headers.set('X-Vault-CSRF', _csrfToken);
+  }
+
+  let res = await fetch(url, {
+    ...options,
+    method,
+    headers,
+    credentials: 'same-origin',
+  });
+
+  // If backend restarted and rotated session/CSRF tokens, re-bootstrap once and retry
+  if ((res.status === 401 || res.status === 403) && url !== `${API_BASE}/system/session`) {
+    await ensureSession(true);
+    const retryHeaders = new Headers(options.headers || {});
+    if (STATE_CHANGING_METHODS.has(method) && _csrfToken) {
+      retryHeaders.set('X-Vault-CSRF', _csrfToken);
+    }
+    res = await fetch(url, {
+      ...options,
+      method,
+      headers: retryHeaders,
+      credentials: 'same-origin',
+    });
+  }
+  return res;
+}
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, options);
+  const res = await apiFetch(url, options);
   if (!res.ok) {
     let errorDetail = `Request failed: ${res.statusText}`;
     try {
@@ -161,7 +220,7 @@ export const api = {
   uploadAttachment: async (file: File) => {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${API_BASE}/attachments/upload`, {
+    const res = await apiFetch(`${API_BASE}/attachments/upload`, {
       method: 'POST',
       body: formData,
     });
@@ -232,7 +291,7 @@ export const api = {
     if (target_parent_id) formData.append('target_parent_id', target_parent_id);
     const isZip = file.name.endsWith('.zip');
     const endpoint = isZip ? `${API_BASE}/imports/zip` : `${API_BASE}/imports/file`;
-    const res = await fetch(endpoint, { method: 'POST', body: formData });
+    const res = await apiFetch(endpoint, { method: 'POST', body: formData });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Import failed' }));
       throw new Error(err.detail || 'Import failed');
@@ -315,6 +374,8 @@ export const api = {
   applyUpdate: () =>
     fetchJson<{ status: string; message: string; output?: string }>(`${API_BASE}/system/apply-update`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true }),
     }),
 
   // LAN Sync
@@ -362,7 +423,33 @@ export const api = {
         version: string;
       }[];
     }>(`${API_BASE}/sync/peers?scan=${scan ? 'true' : 'false'}`),
-  syncWithPeer: (peer_url: string, direction: 'bidirectional' | 'pull' | 'push' = 'bidirectional') =>
+  generatePairingCode: () =>
+    fetchJson<{ pairing_code: string; device_id: string; expires_in_seconds: number }>(
+      `${API_BASE}/sync/pair/code`,
+      { method: 'POST' }
+    ),
+  initiatePairing: (peer_url: string, pairing_code: string) =>
+    fetchJson<{ status: string; peer_id: string; peer_name: string; peer_url: string }>(
+      `${API_BASE}/sync/pair/initiate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ peer_url, pairing_code }),
+      }
+    ),
+  listPairedPeers: () =>
+    fetchJson<{ peer_id: string; peer_name: string; peer_url: string; paired_at: string; revoked: boolean }[]>(
+      `${API_BASE}/sync/paired-peers`
+    ),
+  revokePairedPeer: (peer_id: string) =>
+    fetchJson<{ status: string; peer_id: string }>(`${API_BASE}/sync/peers/${encodeURIComponent(peer_id)}`, {
+      method: 'DELETE',
+    }),
+  syncWithPeer: (
+    peer_url: string,
+    direction: 'bidirectional' | 'pull' | 'push' = 'bidirectional',
+    dry_run: boolean = false
+  ) =>
     fetchJson<{
       status: string;
       peer_url: string;
@@ -372,13 +459,14 @@ export const api = {
       notes_pushed: number;
       images_pulled: number;
       images_pushed: number;
+      conflicts?: { type: string; id: string; reason: string }[];
       total_synced: number;
       synced_at: string;
       message: string;
     }>(`${API_BASE}/sync/sync-with-peer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ peer_url, direction }),
+      body: JSON.stringify({ peer_url, direction, dry_run }),
     }),
 };
 
