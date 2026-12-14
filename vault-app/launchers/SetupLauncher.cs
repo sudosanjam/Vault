@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -33,6 +34,9 @@ namespace Vault
         private ProgressBar _progressBar;
         private TextBox _logBox;
         private Label _statusLabel;
+        private Label _etaLabel;
+        private DateTime _installStartUtc;
+        private int _currentPercent = 0;
         private Process _setupProcess;
         private bool _setupSucceeded = false;
 
@@ -91,6 +95,27 @@ namespace Vault
             BuildFinishPage();
         }
 
+        private Image LoadCrispIconBitmap(string icoPath, int size)
+        {
+            if (!File.Exists(icoPath)) return null;
+            try
+            {
+                using (Icon ico = new Icon(icoPath, new Size(48, 48)))
+                using (Bitmap src = ico.ToBitmap())
+                {
+                    Bitmap dst = new Bitmap(size, size);
+                    using (Graphics g = Graphics.FromImage(dst))
+                    {
+                        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                        g.PixelOffsetMode = PixelOffsetMode.Half;
+                        g.DrawImage(src, new Rectangle(0, 0, size, size));
+                    }
+                    return dst;
+                }
+            }
+            catch { return null; }
+        }
+
         private void BuildWelcomePage()
         {
             _pageWelcome = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
@@ -101,13 +126,45 @@ namespace Vault
                 Width = 160,
                 BackColor = Color.FromArgb(24, 32, 48)
             };
+
+            string setupIco = Path.Combine(_rootDir, @"vault-app\assets\icons\setup.ico");
+            string vaultIco = Path.Combine(_rootDir, @"vault-app\assets\icons\vault.ico");
+            Image setupBmp = LoadCrispIconBitmap(setupIco, 64);
+            Image vaultBmp = LoadCrispIconBitmap(vaultIco, 48);
+
+            if (setupBmp != null)
+            {
+                PictureBox picSetup = new PictureBox
+                {
+                    Image = setupBmp,
+                    Size = new Size(64, 64),
+                    Location = new Point(48, 48),
+                    SizeMode = PictureBoxSizeMode.Normal,
+                    BackColor = Color.Transparent
+                };
+                sidebar.Controls.Add(picSetup);
+            }
+            if (vaultBmp != null)
+            {
+                PictureBox picVault = new PictureBox
+                {
+                    Image = vaultBmp,
+                    Size = new Size(48, 48),
+                    Location = new Point(56, 126),
+                    SizeMode = PictureBoxSizeMode.Normal,
+                    BackColor = Color.Transparent
+                };
+                sidebar.Controls.Add(picVault);
+            }
+
             Label brand = new Label
             {
-                Text = "VAULT\nPKM",
+                Text = "VAULT\nSETUP",
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 18, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Dock = DockStyle.Fill
+                Font = new Font("Segoe UI", 14, FontStyle.Bold),
+                TextAlign = ContentAlignment.TopCenter,
+                Location = new Point(10, 190),
+                Size = new Size(140, 60)
             };
             sidebar.Controls.Add(brand);
 
@@ -120,6 +177,7 @@ namespace Vault
             };
             Label desc = new Label
             {
+                UseMnemonic = false,
                 Text = "This wizard will install Vault and configure your local environment:\n\n" +
                        "  • Python 3.10+ & isolated virtual environment\n" +
                        "  • Node.js 18+ & production frontend bundle\n" +
@@ -216,14 +274,24 @@ namespace Vault
 
             _progressBar = new ProgressBar
             {
-                Location = new Point(20, 82),
+                Location = new Point(20, 76),
                 Size = new Size(504, 22),
-                Style = ProgressBarStyle.Marquee
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Style = ProgressBarStyle.Continuous
+            };
+            _etaLabel = new Label
+            {
+                Text = "0% — Initializing...",
+                Font = new Font("Segoe UI", 8.5f),
+                Location = new Point(20, 102),
+                Size = new Size(504, 18)
             };
             _logBox = new TextBox
             {
-                Location = new Point(20, 114),
-                Size = new Size(504, 200),
+                Location = new Point(20, 124),
+                Size = new Size(504, 190),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
@@ -232,7 +300,7 @@ namespace Vault
                 ForeColor = Color.FromArgb(220, 230, 240)
             };
 
-            _pageProgress.Controls.AddRange(new Control[] { header, _progressBar, _logBox });
+            _pageProgress.Controls.AddRange(new Control[] { header, _progressBar, _etaLabel, _logBox });
             Controls.Add(_pageProgress);
         }
 
@@ -317,6 +385,42 @@ namespace Vault
             Close();
         }
 
+        private void UpdateProgressFromLine(string line)
+        {
+            int nextPct = _currentPercent;
+            string status = null;
+
+            if (line.Contains("Checking Git")) { nextPct = 8; status = "Checking Git..."; }
+            else if (line.Contains("Checking Python")) { nextPct = 18; status = "Checking Python 3.10+..."; }
+            else if (line.Contains("Checking Node.js")) { nextPct = 28; status = "Checking Node.js & npm..."; }
+            else if (line.Contains("Setting up Python virtual environment")) { nextPct = 40; status = "Creating Python virtual environment..."; }
+            else if (line.Contains("Upgrading pip and installing backend dependencies")) { nextPct = 55; status = "Installing backend Python dependencies..."; }
+            else if (line.Contains("Ensuring Headless Chromium")) { nextPct = 70; status = "Installing Headless Chromium for PDF export..."; }
+            else if (line.Contains("Installing Frontend dependencies")) { nextPct = 80; status = "Installing frontend packages (npm ci)..."; }
+            else if (line.Contains("Compiling production frontend bundle")) { nextPct = 90; status = "Building production frontend bundle..."; }
+            else if (line.Contains("Generated launcher executable")) { nextPct = 95; status = "Generating Vault executables..."; }
+
+            if (nextPct > _currentPercent)
+            {
+                _currentPercent = nextPct;
+                double elapsedSec = (DateTime.UtcNow - _installStartUtc).TotalSeconds;
+                string etaText = "";
+                if (_currentPercent >= 15 && elapsedSec > 2.0)
+                {
+                    int remSec = (int)Math.Max(1, Math.Round(elapsedSec * (100 - _currentPercent) / _currentPercent));
+                    etaText = remSec >= 60
+                        ? string.Format(" (~{0}m {1}s remaining)", remSec / 60, remSec % 60)
+                        : string.Format(" (~{0}s remaining)", remSec);
+                }
+                BeginInvoke(new Action(() =>
+                {
+                    _progressBar.Value = Math.Min(100, _currentPercent);
+                    if (status != null) _statusLabel.Text = status;
+                    _etaLabel.Text = string.Format("{0}% — {1}{2}", _currentPercent, status ?? _statusLabel.Text, etaText);
+                }));
+            }
+        }
+
         private void AppendLog(string line)
         {
             if (IsDisposed) return;
@@ -326,10 +430,16 @@ namespace Vault
                 return;
             }
             _logBox.AppendText(line + Environment.NewLine);
+            UpdateProgressFromLine(line);
         }
 
         private void StartInstallation()
         {
+            _installStartUtc = DateTime.UtcNow;
+            _currentPercent = 5;
+            _progressBar.Value = 5;
+            _etaLabel.Text = "5% — Starting installation...";
+
             string psScript = Path.Combine(_rootDir, @"vault-app\scripts\setup.ps1");
             if (!File.Exists(psScript))
             {
@@ -375,8 +485,8 @@ namespace Vault
                     _setupSucceeded = true;
                     BeginInvoke(new Action(() =>
                     {
-                        _progressBar.Style = ProgressBarStyle.Blocks;
                         _progressBar.Value = 100;
+                        _etaLabel.Text = "100% — Installation complete!";
                         ShowPage(3);
                     }));
                 }
@@ -384,8 +494,8 @@ namespace Vault
                 {
                     BeginInvoke(new Action(() =>
                     {
-                        _progressBar.Style = ProgressBarStyle.Blocks;
                         _statusLabel.Text = "Installation failed (Exit Code: " + exitCode + ").";
+                        _etaLabel.Text = "Failed at " + _currentPercent + "%";
                         _btnCancel.Enabled = true;
                     }));
                 }
