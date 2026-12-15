@@ -11,6 +11,14 @@
 Vault is a production-quality, local-first personal knowledge management application. Every note is an independently addressable node stored as standard Markdown with YAML frontmatter.
 
 ---
+## Screenshots
+
+<p align="center">
+  <img src="assets/vault-preview.jpg" alt="Vault Knowledge Graph" width="100%" />
+</p>
+
+---
+
 
 ## Quick Start (Classic Game Executables & Scripts)
 
